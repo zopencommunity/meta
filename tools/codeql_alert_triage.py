@@ -140,6 +140,7 @@ def main() -> int:
     parser.add_argument("--issue", help="Target GitHub issue or PR number")
     parser.add_argument("--aw-context", help="Agentic workflow context (JSON string)")
     parser.add_argument("--output", default="/tmp/gh-aw/codeql/triage_facts.md", help="Output Markdown path")
+    parser.add_argument("--json-output", help="Also write the validated alert list as JSON (input for codeql_alert_actions.py)")
     parser.add_argument("--github-token", help="GitHub API Token")
     args = parser.parse_args()
 
@@ -228,7 +229,10 @@ def main() -> int:
 
     if fetch_error:
         lines.append(f"> ❌ **Error accessing CodeQL alerts:** `{fetch_error}`.")
-        lines.append("> Please verify that the `zopen-codeql` GitHub App is installed on the target repository with `security-events: read` access.")
+        if "HTTP 404" in fetch_error:
+            lines.append("> A 404 usually means CodeQL has never run on this repository (no `.github/workflows/codeql.yml`), so there are no scan results yet.")
+        else:
+            lines.append("> Please verify that the `zopen-codeql` GitHub App is installed on the target repository with `security-events: read` access.")
         lines.append("")
         out_path.write_text("\n".join(lines), encoding="utf-8")
         print(f"Wrote {len(lines)} lines to {out_path}")
@@ -295,6 +299,25 @@ def main() -> int:
 
     out_path.write_text("\n".join(lines), encoding="utf-8")
     print(f"✅ Successfully wrote facts for {len(alerts_data)} alerts to {out_path}")
+
+    if args.json_output:
+        slim = []
+        for alert in alerts_data:
+            inst = alert.get("most_recent_instance", {})
+            loc = inst.get("location", {})
+            slim.append({
+                "number": alert.get("number"),
+                "html_url": alert.get("html_url", ""),
+                "rule_id": alert.get("rule", {}).get("id", "unknown-rule"),
+                "severity": (alert.get("rule", {}).get("security_severity_level")
+                             or alert.get("rule", {}).get("severity", "medium")),
+                "path": loc.get("path", ""),
+                "start_line": loc.get("start_line", 1),
+                "end_line": loc.get("end_line", loc.get("start_line", 1)),
+            })
+        json_path = Path(args.json_output)
+        json_path.parent.mkdir(parents=True, exist_ok=True)
+        json_path.write_text(json.dumps({"owner": owner, "repo": repo_name, "alerts": slim}, indent=2), encoding="utf-8")
     return 0
 
 

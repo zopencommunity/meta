@@ -99,52 +99,24 @@ jobs:
             --repo "${TARGET_REPO}" \
             ${ALERT_NO:+--alert-number "$ALERT_NO"} \
             ${TARGET_ISSUE:+--issue "$TARGET_ISSUE"} \
-            --output /tmp/codeql/triage_facts.md
-          
-          cat /tmp/codeql/triage_facts.md >> $GITHUB_STEP_SUMMARY
+            --output /tmp/codeql/triage_facts.md \
+            --json-output /tmp/codeql/alerts.json
 
-      - name: Run AI Security Triage
+      - name: Run AI Triage
         id: ai_triage
         env:
           COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_TOKEN }}
-          TARGET_REPO: ${{ steps.gather.outputs.target_repo }}
         run: |
-          cat << 'EOF' > /tmp/codeql/prompt.md
-          You are a senior security engineer and C/C++/Python systems programmer for the zopen community (porting open source tools to z/OS UNIX).
-          
-          Analyze the CodeQL alerts and code snippets in the input:
-          1. Determine if each alert is a [FALSE POSITIVE] or [TRUE POSITIVE - ACTION REQUIRED].
-          2. Check z/OS specifics (EBCDIC/ASCII encodings, Enhanced ASCII runtime, 64-bit addressing, #ifdef __MVS__).
-          3. For True Positives, generate a copy-pasteable unified diff patch or C/C++ fix.
-          4. For False Positives, provide clear technical rationale why it is safe.
-          5. Start with a summary table (Alert #, Rule ID, Severity, Verdict), then provide detailed analysis per alert.
-          EOF
-          
-          AI_SUCCESS=false
-          if [ -n "$COPILOT_GITHUB_TOKEN" ] && command -v copilot >/dev/null 2>&1; then
-            echo "Running Copilot AI triage..."
-            if {
-              cat /tmp/codeql/prompt.md
-              echo ""
-              echo "### Input Facts and Code Snippets:"
-              cat /tmp/codeql/triage_facts.md
-            } | copilot -s --no-color --available-tools > /tmp/codeql/ai_output.md 2>/tmp/codeql/copilot_err.log; then
-              if [ -s /tmp/codeql/ai_output.md ]; then
-                cp /tmp/codeql/ai_output.md /tmp/codeql/triage_report.md
-                AI_SUCCESS=true
-              fi
-            else
-              echo "::warning::Copilot CLI exited with failure; falling back to facts report."
-            fi
+          if [ -z "$COPILOT_GITHUB_TOKEN" ] || ! command -v copilot >/dev/null 2>&1; then
+            echo "::warning::Copilot is not available; reporting facts only."
+            { echo "## CodeQL Alert Triage Facts"; cat /tmp/codeql/triage_facts.md; } > /tmp/codeql/triage_report.md
+          else
+            python3 tools/codeql_alert_actions.py \
+              --facts /tmp/codeql/triage_facts.md \
+              --alerts-json /tmp/codeql/alerts.json \
+              --report /tmp/codeql/triage_report.md
           fi
-          
-          if [ "$AI_SUCCESS" != "true" ]; then
-            echo "## CodeQL Alert Triage Facts" > /tmp/codeql/triage_report.md
-            cat /tmp/codeql/triage_facts.md >> /tmp/codeql/triage_report.md
-          fi
-          
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "## AI Triage Report" >> $GITHUB_STEP_SUMMARY
+
           cat /tmp/codeql/triage_report.md >> $GITHUB_STEP_SUMMARY
 
       - name: Post Comment to Target Issue
