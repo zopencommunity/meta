@@ -39,6 +39,8 @@ jobs:
         )
       )
     runs-on: ubuntu-latest
+    env:
+      HAS_CODEQL_APP: ${{ secrets.CODEQL_APP_ID != '' && secrets.CODEQL_APP_PRIVATE_KEY != '' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -50,8 +52,12 @@ jobs:
         with:
           node-version: 24
 
+      # The app token is only available where CODEQL_APP_ID / CODEQL_APP_PRIVATE_KEY are configured
+      # (zopencommunity/meta). On forks it is skipped and the workflow falls back to github.token,
+      # which can read code-scanning alerts for the fork itself.
       - name: Generate GitHub App Token
         id: app-token
+        if: env.HAS_CODEQL_APP == 'true'
         uses: actions/create-github-app-token@v2
         with:
           app-id: ${{ secrets.CODEQL_APP_ID }}
@@ -64,7 +70,7 @@ jobs:
       - name: Gather CodeQL Alert Facts
         id: gather
         env:
-          GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
+          GITHUB_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
           REPO_INPUT: ${{ inputs.repo }}
           ALERT_INPUT: ${{ inputs.alert_number }}
           TARGET_ISSUE_INPUT: ${{ inputs.target_issue }}
