@@ -71,6 +71,7 @@ jobs:
         id: gather
         env:
           GITHUB_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
+          CODEQL_TRIAGE_ORG: ${{ github.repository_owner }}
           REPO_INPUT: ${{ inputs.repo }}
           ALERT_INPUT: ${{ inputs.alert_number }}
           TARGET_ISSUE_INPUT: ${{ inputs.target_issue }}

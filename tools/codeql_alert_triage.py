@@ -23,7 +23,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-ORG = "zopencommunity"
+# Only repos owned by this org/user may be triaged. The workflow sets CODEQL_TRIAGE_ORG to the
+# repository owner (zopencommunity upstream, the fork owner on forks).
+ORG = os.environ.get("CODEQL_TRIAGE_ORG", "").strip() or "zopencommunity"
 API = os.environ.get("GITHUB_API_URL", "https://api.github.com")
 CONTEXT_WINDOW = 25  # Number of lines before and after the alert line
 REPO_NAME_RE = re.compile(r"^[a-zA-Z0-9_.-]+$")
