@@ -3,8 +3,8 @@
 
 Input is the output of tools/codeql_alert_triage.py (--output facts.md, --json-output alerts.json).
 Copilot gets no tools: it only reads the facts and returns a JSON verdict per alert. This script
-validates that JSON and writes a report. It is read-only: it never dismisses alerts, pushes
-branches, or opens PRs. Proposed diffs are included in the report for a maintainer to apply.
+validates that JSON and writes a summary table (no source code). It is read-only: it never dismisses
+alerts, pushes branches, or opens PRs.
 
 Usage:
   python3 tools/codeql_alert_actions.py --facts /tmp/codeql/triage_facts.md \
@@ -17,7 +17,6 @@ import argparse
 import json
 import os
 from pathlib import Path
-import re
 import subprocess
 import sys
 import tempfile
@@ -27,7 +26,6 @@ from codeql_alert_triage import REPO_NAME_RE  # noqa: E402
 
 VERDICTS = {"false_positive", "true_positive", "needs_review"}
 CONFIDENCE = {"high", "medium", "low"}
-MAX_DIFF_BYTES = 50_000
 
 PROMPT = """You are a senior security engineer and C/C++/Python systems programmer for the zopen community
 (porting open source tools to z/OS UNIX). Triage the CodeQL alerts in the input.
@@ -36,8 +34,8 @@ For each alert decide:
 - verdict: "false_positive", "true_positive", or "needs_review" (use when unsure)
 - confidence: "high", "medium", or "low"
 - rationale: one or two sentences, technical and specific
-- fix: only for true_positive, otherwise null. {"unified_diff": "..."} touching ONLY the alert's file,
-  in `git diff` format with `--- a/<path>` and `+++ b/<path>` headers. Keep it minimal.
+- fix: only for true_positive, otherwise null. One short sentence saying what must change.
+  Plain text only: no code, no diffs, no code blocks.
 
 Consider z/OS specifics (EBCDIC/ASCII, Enhanced ASCII runtime, 64-bit addressing, #ifdef __MVS__).
 Only mark false_positive with high confidence when the code snippet itself proves it is safe.
@@ -86,59 +84,43 @@ def validate_verdicts(raw: dict, alerts: list[dict]) -> dict[int, dict]:
             "verdict": verdict if verdict in VERDICTS else "needs_review",
             "confidence": confidence if confidence in CONFIDENCE else "low",
             "rationale": clean_text(item.get("rationale"), 600),
-            "diff": None,
+            "fix": "",
         }
-        fix = item.get("fix")
-        if out[num]["verdict"] == "true_positive" and isinstance(fix, dict):
-            out[num]["diff"] = validate_diff(fix.get("unified_diff"), known[num]["path"])
+        if out[num]["verdict"] == "true_positive":
+            out[num]["fix"] = clean_text(item.get("fix"), 300).replace("`", "")
     for num in known:
         out.setdefault(num, {"verdict": "needs_review", "confidence": "low", "rationale": "No verdict returned by the model.",
-                             "diff": None})
+                             "fix": ""})
     return out
 
 
-def validate_diff(diff: object, alert_path: str) -> str | None:
-    """A patch is accepted only if it is small and touches nothing but the alert's own file."""
-    if not isinstance(diff, str) or not diff.strip() or len(diff.encode("utf-8")) > MAX_DIFF_BYTES:
-        return None
-    if not alert_path or alert_path.startswith("/") or ".." in Path(alert_path).parts:
-        return None
-    files = set()
-    for line in diff.splitlines():
-        if line.startswith(("--- ", "+++ ")):
-            name = line[4:].split("\t")[0].strip()
-            if name == "/dev/null":
-                return None  # no file creation or deletion
-            files.add(re.sub(r"^[ab]/", "", name))
-    if files != {alert_path}:
-        return None
-    return diff if diff.endswith("\n") else diff + "\n"
-
-
-def build_report(owner: str, repo: str, alerts: list[dict], verdicts: dict[int, dict], actions: dict[int, str]) -> str:
+def build_report(owner: str, repo: str, alerts: list[dict], verdicts: dict[int, dict], note: str = "") -> str:
     counts = {v: sum(1 for x in verdicts.values() if x["verdict"] == v) for v in VERDICTS}
     lines = [
         f"## CodeQL Alert Triage: `{owner}/{repo}`",
         "",
-        "| Valid (true positive) | False positive | Needs review | Total |",
+    ]
+    if note:
+        lines += [f"> {note}", ""]
+    lines += [
+        "| Must fix (true positive) | False positive | Needs review | Total |",
         "|---|---|---|---|",
         f"| {counts['true_positive']} | {counts['false_positive']} | {counts['needs_review']} | {len(alerts)} |",
         "",
+        "| Alert | Rule | Severity | File | Verdict | Confidence | Details |",
+        "|---|---|---|---|---|---|---|",
     ]
-    lines += ["| Alert | Rule | Severity | Verdict | Confidence | Action | Rationale |", "|---|---|---|---|---|---|---|"]
-    for alert in alerts:
+    order = {"true_positive": 0, "needs_review": 1, "false_positive": 2}
+    for alert in sorted(alerts, key=lambda a: (order[verdicts[a["number"]]["verdict"]], a["number"])):
         v = verdicts[alert["number"]]
-        rationale = v["rationale"].replace("|", "\\|")
+        details = v["rationale"]
+        if v["verdict"] == "true_positive":
+            details = f"**Must fix:** {v['fix'] or 'see alert'}. {details}"
+        details = details.replace("|", "\\|")
         lines.append(
             f"| [#{alert['number']}]({alert['html_url']}) | `{alert['rule_id']}` | {alert['severity']} | "
-            f"{v['verdict'].replace('_', ' ')} | {v['confidence']} | {actions.get(alert['number'], '-')} | {rationale} |"
+            f"`{alert['path']}:{alert['start_line']}` | {v['verdict'].replace('_', ' ')} | {v['confidence']} | {details} |"
         )
-    fixes = [a for a in alerts if verdicts[a["number"]]["diff"]]
-    if fixes:
-        lines += ["", "### Proposed fixes", ""]
-        for alert in fixes:
-            lines += [f"<details><summary>Alert #{alert['number']}: {alert['path']}</summary>", "", "```diff",
-                      verdicts[alert["number"]]["diff"].rstrip("\n"), "```", "", "</details>", ""]
     return "\n".join(lines) + "\n"
 
 
@@ -166,28 +148,16 @@ def main() -> int:
         sys.stderr.write("Error: invalid repository in alerts JSON\n")
         return 1
 
+    note = ""
     try:
         verdicts = validate_verdicts(ask_copilot(facts, args.model), alerts)
     except (RuntimeError, ValueError, subprocess.SubprocessError, OSError) as error:
         sys.stderr.write(f"Copilot triage failed: {error}\n")
-        print("::warning::Copilot triage failed; falling back to facts report.")
-        report_path.write_text("## CodeQL Alert Triage Facts\n" + facts, encoding="utf-8")
-        return 0
+        print("::warning::Copilot triage failed; every alert is marked needs review.")
+        verdicts = validate_verdicts({}, alerts)
+        note = "AI classification was unavailable for this run, so every alert needs manual review."
 
-    actions: dict[int, str] = {}
-
-    for alert in alerts:
-        num, v = alert["number"], verdicts[alert["number"]]
-        if v["verdict"] == "false_positive":
-            actions[num] = "none"
-        elif v["verdict"] == "true_positive" and v["diff"]:
-            actions[num] = "fix proposed below"
-        elif v["verdict"] == "true_positive":
-            actions[num] = "manual fix needed"
-        else:
-            actions[num] = "manual review"
-
-    report_path.write_text(build_report(owner, repo, alerts, verdicts, actions), encoding="utf-8")
+    report_path.write_text(build_report(owner, repo, alerts, verdicts, note), encoding="utf-8")
     print(f"Wrote report for {len(alerts)} alerts to {report_path}")
     return 0
 
