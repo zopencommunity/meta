@@ -30,7 +30,7 @@ buildLicenseLookup()
     return 4
   fi
 
-  validLicenseNames="$(tail +1 "${licensesCSV}" | cut -f1 -d',' | xargs)"
+  validLicenseNames="$(tail -n +2 "${licensesCSV}" | cut -f1 -d',' | tr -d '"' | paste -sd' ' -)"
 }
 
 printSyntax()
@@ -127,7 +127,7 @@ if [ -n "${list_action}" ]; then
         echo "${validLicenseNames}" | tr ' ' '\n' | tr -d '"' | jq -R . | jq -s '{"licenses": .}'
       else
         echo "Available licenses:"
-        echo "${validLicenseNames}" | tr ' ' '\n' | sed 's/,/ /g' | xargs -n 1 | sort | xargs
+        echo "${validLicenseNames}" | tr ' ' '\n' | sed 's/,/ /g' | sort | paste -sd' ' -
       fi
       ;;
     categories)
@@ -614,8 +614,8 @@ if [ "$port_type" = "BUILD" ]; then
         stableDeps="${stableDeps} ${auto_dep}"
         devDeps="${devDeps} ${auto_dep}"
         # Clean up potential leading/trailing spaces and duplicates
-        stableDeps=$(echo "$stableDeps" | xargs -n1 | sort -u | xargs)
-        devDeps=$(echo "$devDeps" | xargs -n1 | sort -u | xargs)
+        stableDeps=$(echo "$stableDeps" | tr ' ' '\n' | sort -u | paste -sd' ' -)
+        devDeps=$(echo "$devDeps" | tr ' ' '\n' | sort -u | paste -sd' ' -)
     fi
 fi
 
