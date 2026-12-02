@@ -51,6 +51,12 @@ Options:
   --bypass-size-checks
           Bypasses available size checks
 
+  --no-bootstrap, --minimal
+          Do not install curl, jq, gpg, pinentry or meta into
+          the new zopen rootfs. Use this when those tools are
+          already available on PATH, such as in CI where an
+          existing zopen environment has been sourced.
+
   -f, --fs-layout <LAYOUT>
           The filesystem structure to use for installed
           packages on disk; packages will be installed to
@@ -142,6 +148,7 @@ isCollectingStats=false
 isBot=false # used by jenkins, CI/CD
 bypassPrereqs=false
 bypassSizeCheck=false
+bootstrapTools=true
 while [ $# -gt 0 ]; do
   case "$1" in
     "-f" | "--fs-layout" )
@@ -156,6 +163,9 @@ while [ $# -gt 0 ]; do
       ;;
     "--bypass-size-checks")
       bypassSizeCheck=true
+      ;;
+    "--no-bootstrap" | "--minimal")
+      bootstrapTools=false
       ;;
     "--refresh" )
       refresh=true
@@ -429,10 +439,14 @@ EOF
   export ZOPEN_CA="${ZOPEN_ROOTFS}/${ZOPEN_CA_DIR}/${certFileName}"
   caCertDir="${ZOPEN_ROOTFS}/${ZOPEN_CA_DIR}"
   mkdir -p "${caCertDir}"
-  runAndLog "${MYDIR}/zopen-update-cacert -f "${caCertDir}" "
-  [ $? -ne 0 ] && exit $?
-
-  printInfo "- zopen bootstrapping complete"
+  if ${bootstrapTools}; then
+    runAndLog "${MYDIR}/zopen-update-cacert -f "${caCertDir}" "
+    [ $? -ne 0 ] && exit $?
+    printInfo "- zopen bootstrapping complete"
+  else
+    printInfo "- Using existing CA certificate at ${ZOPEN_CA}"
+    printInfo "- zopen environment ready"
+  fi
 }
 
 generateJsonConfiguration()
@@ -656,9 +670,13 @@ deinit()
 
 init
 generateFileSystem
-! ${refresh} && installPrereqs
+if ! ${refresh} && ${bootstrapTools}; then
+  installPrereqs
+fi
 generateJsonConfiguration
 generateZopenConfig
 generateAnalyticsConfiguration
-updateBootstrappedTools
+if ${bootstrapTools}; then
+  updateBootstrappedTools
+fi
 deinit

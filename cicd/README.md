@@ -25,7 +25,7 @@ This directory contains the Jenkins Pipeline scripts (Groovy) used to orchestrat
 ### 2. Port Build Pipeline (`build.groovy`)
 * **Purpose**: Compiles, builds, and runs test suites for the target port project on the z/OS host machine.
 * **Flow**:
-  1. **Build Project**: Clones the port repository and runs `zopen-build` to compile the port.
+  1. **Build Project**: Clones the port repository and runs `zopen-build` against a private zopen environment created with `zopen init --no-bootstrap` inside the Jenkins workspace, so the port, dependencies, and bootstrap tools are removed with the workspace instead of being left in the node's shared zopen tree.
   2. **Artifact Packaging**: Generates `.pax.Z` and `.rpm` files and, for Python ports, stages preserved wheels under `wheels/`.
   3. **Archive**: Archives build artifacts (metadata, packages, logs) inside Jenkins.
 * **Key Parameters**:

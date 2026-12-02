@@ -79,6 +79,7 @@ BASH'''
           "PORT_BRANCH=${port_branch}",
           "PORT_GITHUB_REPO=${port_github_repo}",
           "BUILD_BRANCH=${params.BUILD_BRANCH ?: ''}",
+          "BUILD_LINE=${build_line}",
           "META_BRANCH=${scmBranch}",
           "PORT_SOURCE_URL=${port_source_url}",
           "EXTRA_OPTIONS=${extraOptions}",
@@ -93,6 +94,12 @@ BASH'''
             export NO_COLOR=1
             export ZOPEN_IS_BOT=1
             export GIT_UTF8_CCSID=819
+
+            # Every build gets its own zopen rootfs inside the workspace, so
+            # zopen-build cannot leave the port or its dependencies in the
+            # node's shared zopen installation.
+            build_rootfs="${WORKSPACE}/.zopen"
+
             export TMPDIR="${WORKSPACE}/tmp"
             mkdir -p "$TMPDIR"
 
@@ -101,6 +108,24 @@ BASH'''
             git fetch --tags --force --depth=1 origin "${META_BRANCH}:refs/remotes/origin/${META_BRANCH}"
             git checkout -f "origin/${META_BRANCH}"
 
+            export PATH="${WORKSPACE}/bin:$PATH"
+
+            # Create a minimal environment with the workspace copy of
+            # zopen-init, so PR changes to the initialisation logic are exercised
+            # too. --no-bootstrap reuses the tools already provided by
+            # /jenkins/.env instead of installing them again. No settings are
+            # inherited from the node's zopen configuration: the release line
+            # follows the Jenkins BUILD_LINE parameter and everything else uses
+            # zopen-init defaults.
+            zopen_init_args="--yes --no-bootstrap --noenable-stats --bypass-prereq-checks --bypass-size-checks"
+            case "${BUILD_LINE}" in
+              [Dd][Ee][Vv]) zopen_init_args="${zopen_init_args} --releaseline-dev" ;;
+            esac
+            "${WORKSPACE}/bin/zopen-init" ${zopen_init_args} "${build_rootfs}"
+            . "${build_rootfs}/etc/zopen-config"
+
+            # Sourcing the generated config can reorder PATH; keep the PR's
+            # zopen tooling ahead of the node's installed copy.
             export PATH="${WORKSPACE}/bin:$PATH"
 
             if [ ! -z "${BUILD_BRANCH}" ]; then
