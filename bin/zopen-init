@@ -610,7 +610,7 @@ processCaCerts()
     if [ -r "${ZOPEN_CA}" ]; then
       printVerbose "- Found existing setting for ZOPEN_CA '${ZOPEN_CA}'; reusing certificate"
       if [ "${ZOPEN_CA}" != "${ZOPEN_ROOTFS}/${ZOPEN_CA_DIR}/${certFileName}" ]; then # avoid cp error
-        cp -f "${ZOPEN_CA}" "${ZOPEN_ROOTFS}/${ZOPEN_CA_DIR}"
+        /bin/cp -f "${ZOPEN_CA}" "${ZOPEN_ROOTFS}/${ZOPEN_CA_DIR}/${certFileName}"
       fi
       cacertFound=true
     else
@@ -624,7 +624,7 @@ processCaCerts()
     cacertlcn="$(findrev "${MYDIR}" "${certFileName}")"
     if [ -e "${cacertlcn}/${certFileName}" ]; then
       printVerbose "- Found default certificate file '${certFileName}'; copying to zopen file system"
-      cp -f "${cacertlcn}/${certFileName}" "${ZOPEN_ROOTFS}/${ZOPEN_CA_DIR}"
+      /bin/cp -f "${cacertlcn}/${certFileName}" "${ZOPEN_ROOTFS}/${ZOPEN_CA_DIR}/${certFileName}"
       cacertFound=true
     else
       printVerbose "Could not locate certificate file in directory structure"
@@ -635,7 +635,7 @@ processCaCerts()
     printVerbose "Attempting relative search for certificate file at '${cacertlcn}'"
     if [ -r "${cacertlcn}" ]; then
       printVerbose "- Found existing certificate file ${certFileName}'; copying to zopen file system"
-      cp -f "${cacertlcn}" "${ZOPEN_ROOTFS}/${ZOPEN_CA_DIR}"
+      /bin/cp -f "${cacertlcn}" "${ZOPEN_ROOTFS}/${ZOPEN_CA_DIR}/${certFileName}"
       cacertFound=true
     else
       printVerbose "Relative search did not locate certificate file"
