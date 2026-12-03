@@ -12,6 +12,11 @@ on:
         required: false
         type: string
         default: ''
+      pr_number:
+        description: 'PR number in the target repo to triage (optional). Triages alerts on that PR and labels them new vs pre-existing. Leave empty for a full-repository run.'
+        required: false
+        type: string
+        default: ''
       target_issue:
         description: 'PR (or issue) number in this repository to post the triage summary to'
         required: true
@@ -73,6 +78,7 @@ jobs:
           CODEQL_TRIAGE_ORG: ${{ github.repository_owner }}
           REPO_INPUT: ${{ inputs.repo }}
           ALERT_INPUT: ${{ inputs.alert_number }}
+          PR_INPUT: ${{ inputs.pr_number }}
           TARGET_ISSUE_INPUT: ${{ inputs.target_issue }}
           COMMENT_BODY: ${{ github.event.comment.body }}
           ISSUE_NUMBER: ${{ github.event.issue.number }}
@@ -104,6 +110,7 @@ jobs:
           python3 tools/codeql_alert_triage.py \
             --repo "${TARGET_REPO}" \
             ${ALERT_NO:+--alert-number "$ALERT_NO"} \
+            ${PR_INPUT:+--pr "$PR_INPUT"} \
             ${TARGET_ISSUE:+--issue "$TARGET_ISSUE"} \
             --output /tmp/codeql/triage_facts.md \
             --json-output /tmp/codeql/alerts.json

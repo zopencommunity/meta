@@ -6,6 +6,7 @@
 // Inputs:
 //   TARGET_REPO             : port repo to triage, e.g. meta or curlport or zopencommunity/curlport
 //   ALERT_NUMBER            : optional single alert number (default: all open alerts, max 15)
+//   PR_NUMBER               : optional PR number in TARGET_REPO; triages that PR's alerts and labels new vs pre-existing
 //   NODE_LABEL              : Jenkins node label (default: linux)
 //   GITHUB_TOKEN_CREDENTIAL : Jenkins "secret text" credential ID for a read-only token that can read
 //                             code-scanning alerts (default: GITHUB_TOKEN3)
@@ -15,6 +16,7 @@
 
 def target_repo         = params.TARGET_REPO ?: ""
 def alert_number        = params.ALERT_NUMBER ?: ""
+def pr_number           = params.PR_NUMBER ?: ""
 def node_label          = params.NODE_LABEL ?: "linux"
 def github_token_cred   = params.GITHUB_TOKEN_CREDENTIAL ?: "GITHUB_TOKEN3"
 def copilot_token_cred  = params.COPILOT_TOKEN_CREDENTIAL ?: "COPILOT_TOKEN"
@@ -27,6 +29,9 @@ node(node_label) {
       }
       if (alert_number && !(alert_number ==~ /^\d+$/)) {
         error "ALERT_NUMBER must be a number"
+      }
+      if (pr_number && !(pr_number ==~ /^\d+$/)) {
+        error "PR_NUMBER must be a number"
       }
     }
 
@@ -49,7 +54,8 @@ BASH'''
         // Parameters go through the environment, never interpolated into the script text.
         withEnv([
           "TARGET_REPO=${target_repo}",
-          "ALERT_NUMBER=${alert_number}"
+          "ALERT_NUMBER=${alert_number}",
+          "PR_NUMBER=${pr_number}"
         ]) {
           sh '''bash -e -s << 'BASH'
             export COPILOT_BIN="${WORKSPACE}/.copilot/node_modules/.bin/copilot"
@@ -58,6 +64,7 @@ BASH'''
             python3 tools/codeql_alert_triage.py \
               --repo "${TARGET_REPO}" \
               ${ALERT_NUMBER:+--alert-number "$ALERT_NUMBER"} \
+              ${PR_NUMBER:+--pr "$PR_NUMBER"} \
               --output out/triage_facts.md \
               --json-output out/alerts.json
 
