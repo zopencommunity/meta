@@ -1,38 +1,13 @@
-properties([
-  parameters([
-    string(
-      name: 'PORT_REPOSITORY',
-      defaultValue: '',
-      description: 'Repository under zopencommunity, e.g. opensslport'
-    ),
-    string(
-      name: 'PR_NUMBER',
-      defaultValue: '',
-      description: 'Pull request number in the selected repository'
-    ),
-    string(
-      name: 'PR_HEAD_SHA',
-      defaultValue: '',
-      description: 'Exact 40-character lowercase PR head commit SHA'
-    )
-  ])
-])
-
-def portRepository = params.PORT_REPOSITORY?.trim() ?: ''
-def prNumber = params.PR_NUMBER?.trim() ?: ''
-def expectedSha = params.PR_HEAD_SHA?.trim() ?: ''
-
-if (!(portRepository ==~ /[A-Za-z0-9][A-Za-z0-9_.-]{0,99}/)) {
-  error 'PORT_REPOSITORY must be a repository name, not a URL or path'
+// Copy this reviewed pipeline into Jenkins Config File Management.
+// Update this trusted meta revision only after review.
+def toolingSha = 'b005471b32de96894be9c62e956f746097acb886'
+def changeUrl = env.CHANGE_URL ?: ''
+def changeId = env.CHANGE_ID ?: ''
+def match = changeUrl =~ /^https:\/\/github\.com\/zopencommunity\/([A-Za-z0-9][A-Za-z0-9_.-]{0,99})\/pull\/([1-9][0-9]*)\/?$/
+if (!(changeId ==~ /[1-9][0-9]*/) || !match.matches() || match.group(2) != changeId) {
+  error 'This pipeline only builds pull requests in zopencommunity'
 }
-
-if (!(prNumber ==~ /[1-9][0-9]{0,9}/)) {
-  error 'PR_NUMBER must be a positive pull request number'
-}
-
-if (!(expectedSha ==~ /[0-9a-f]{40}/)) {
-  error 'PR_HEAD_SHA must be a full lowercase commit SHA'
-}
+def portRepository = match.group(1)
 
 node('pr-zos') {
   timeout(time: 180, unit: 'MINUTES') {
@@ -41,62 +16,62 @@ node('pr-zos') {
         deleteDir()
       }
 
-      stage('Checkout trusted tooling') {
-        dir('tooling') {
-          // Uses the reviewed meta revision configured in Jenkins.
-          checkout scm
+      stage('Checkout PR revision') {
+        dir("source/${portRepository}") {
+          def revision = checkout scm
+          def commit = revision.GIT_COMMIT ?: ''
+          if (!(commit ==~ /[0-9a-f]{40}/)) {
+            error 'SCM checkout did not return a valid commit SHA'
+          }
+          withEnv(["EXPECTED_SHA=${commit}"]) {
+            sh '''#!/usr/bin/env bash
+set -euo pipefail
+actual_sha="$(git rev-parse --verify 'HEAD^{commit}')"
+if [ "$actual_sha" != "$EXPECTED_SHA" ]; then
+  echo "ERROR: checkout does not match the selected PR revision" >&2
+  exit 1
+fi
+if [ ! -f buildenv ]; then
+  echo "ERROR: selected PR does not contain a port buildenv file" >&2
+  exit 1
+fi
+printf 'Building PR revision %s\\n' "$actual_sha"
+'''
+          }
         }
       }
 
-      withEnv([
-        "PORT_REPOSITORY=${portRepository}",
-        "PR_NUMBER=${prNumber}",
-        "EXPECTED_SHA=${expectedSha}",
-        'NO_COLOR=1',
-        'ZOPEN_IS_BOT=1',
-        'GIT_UTF8_CCSID=819'
-      ]) {
-        stage('Checkout PR commit') {
-          sh '''#!/usr/bin/env bash
+      stage('Checkout trusted tooling') {
+        dir('tooling') {
+          withEnv(["TOOLING_SHA=${toolingSha}"]) {
+            sh '''#!/usr/bin/env bash
 set -euo pipefail
-
-mkdir -p source
-cd source
-mkdir "$PORT_REPOSITORY"
-cd "$PORT_REPOSITORY"
-
 git init
-git remote add origin \
-  "https://github.com/zopencommunity/${PORT_REPOSITORY}.git"
-git fetch --no-tags --depth=1 origin "refs/pull/${PR_NUMBER}/head"
-
-actual_sha="$(git rev-parse --verify 'FETCH_HEAD^{commit}')"
-if [ "$actual_sha" != "$EXPECTED_SHA" ]; then
-  printf 'ERROR: PR head changed. Expected %s; fetched %s\\n' \
-    "$EXPECTED_SHA" "$actual_sha" >&2
-  exit 1
-fi
-
-git -c advice.detachedHead=false checkout --detach "$EXPECTED_SHA"
-printf 'Building zopencommunity/%s PR #%s at %s\\n' \
-  "$PORT_REPOSITORY" "$PR_NUMBER" "$EXPECTED_SHA"
-
-if [ ! -f buildenv ]; then
-  printf 'ERROR: Selected PR does not contain a port buildenv file\\n' >&2
+git remote add origin https://github.com/zopencommunity/meta.git
+git fetch --no-tags origin "$TOOLING_SHA"
+git -c advice.detachedHead=false checkout --detach "$TOOLING_SHA"
+actual_sha="$(git rev-parse --verify 'HEAD^{commit}')"
+if [ "$actual_sha" != "$TOOLING_SHA" ]; then
+  echo "ERROR: tooling checkout does not match the reviewed revision" >&2
   exit 1
 fi
 '''
+          }
         }
+      }
 
-        stage('Build and test') {
+      stage('Build and test') {
+        withEnv([
+          "PORT_REPOSITORY=${portRepository}",
+          'NO_COLOR=1',
+          'ZOPEN_IS_BOT=1',
+          'GIT_UTF8_CCSID=819'
+        ]) {
           sh '''#!/usr/bin/env bash
 set -euo pipefail
-
-# Configure the credential-free toolchain on the agent, not via /jenkins/.env.
 export PATH="${WORKSPACE}/tooling/bin:${PATH}"
 export TMPDIR="${WORKSPACE}/tmp"
 mkdir -p "$TMPDIR"
-
 cd "${WORKSPACE}/source/${PORT_REPOSITORY}"
 zopen-build -v -b release -u --no-set-active
 '''

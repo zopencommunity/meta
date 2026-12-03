@@ -38,44 +38,60 @@ This directory contains the Jenkins Pipeline scripts (Groovy) used to orchestrat
 ### 3. Pull request build pipeline (`pr-build.groovy`)
 
 This is a separate, build-only pipeline for standard port projects in
-`zopencommunity`. It does not bind credentials, sign or publish packages, trigger
-release jobs, or report GitHub statuses. Keep `Port-Build` for trusted builds.
+`zopencommunity`. It does not bind credentials, sign or publish packages, or
+trigger release jobs. GitHub Branch Source can report Jenkins build statuses.
+Keep `Port-Build` for trusted builds.
 PR changes to `meta` itself and the alternate-source build used by
 `.github/workflows/jenkins-test.yml` are not supported by this pipeline.
 
 #### Jenkins setup
 
-1. Create a new **Pipeline** job named `PR-Port-Build`. Restrict job configuration
-   to administrators and build permission to approved maintainers or a dedicated
-   trigger account.
-2. Select **Pipeline script from SCM**, **Git**, repository
-   `https://github.com/zopencommunity/meta.git`, no SCM credentials, and script
-   path `cicd/pr-build.groovy`. Pin the branch specifier to a reviewed full commit
-   SHA containing the script. `checkout scm` uses this configuration for the
-   build tooling too; do not make it depend on PR parameters.
-3. Configure an agent labelled `pr-zos` with a credential-free z/OS toolchain
+1. Install GitHub Branch Source, GitHub PR Approval, Config File Provider, and
+   Pipeline Multibranch Defaults (2.0 or later), using versions compatible with
+   the Jenkins controller. Configure a separate GitHub App with read-only
+   contents and pull requests, read/write commit statuses, and read-only
+   metadata. Install it on the pilot repository and configure Jenkins to receive
+   GitHub webhooks. Verify webhook signatures and delivery before relying on
+   them; the App credential and webhook secret are distinct.
+2. Configure an agent labelled `pr-zos` with a credential-free z/OS toolchain
    already on `PATH`. Do not source the trusted build's `/jenkins/.env`.
    Give its dedicated OS identity only the required filesystem, dataset, and
-   network access. It must not read trusted jobs' files or modify shared tools.
+   network access. It must not read trusted jobs' files or modify shared tools,
+   access Jenkins or App credentials, or reuse trusted workspaces. Jenkins SCM
+   credentials must not persist in the checkout or be available to PR code.
    Dependency installations must use isolated writable directories:
    `--no-set-active` does not prevent dependency installation.
-4. Prefer disposable workers. Workspace deletion is not an environment reset.
+3. Prefer disposable workers. Workspace deletion is not an environment reset.
    One executor serializes builds on each agent; this pipeline does not impose
    a global job lock, so different isolated agents can build concurrently.
-5. After creating the job, run it once to load its pipeline-defined parameters.
-   The initial run without parameters is expected to fail validation. Then use
-   **Build with Parameters**, supplying:
+4. In **Manage Jenkins > Manage files**, create a Groovy file containing the
+   reviewed contents of `cicd/pr-build.groovy`. Restrict edits to Jenkins
+   administrators. This managed copy is not updated automatically when this
+   repository changes; review and update it deliberately. The script pins the
+   trusted `meta` tooling revision separately; update that SHA only after review.
+5. Configure a pilot **Multibranch Pipeline** with GitHub source for a single
+   port repository and the App credential. Under **Build Configuration**, select
+   **by default Jenkinsfile**, choose the managed script ID and enable the
+   Groovy sandbox. The script must never `load` a Jenkinsfile from a PR.
+   Restrict job configuration and managed-file changes to trusted admins.
+6. Discover PRs from the origin and forks. Select the **current pull request
+   revision** (head, not merge) strategy for both, and configure fork trust as
+   **External approval required** with **Require approval for new commits**.
+   Disable auto-approval of writers, users, and labels. Approvals are granted
+   in Jenkins by users with job Configure permission, not by GitHub reviews.
+   The plugin also permits such administrators to run a single build without
+   approving it. Restrict this permission accordingly.
+7. Verify the job is confined to approved port repositories, then scan it.
+   The default-Jenkinsfile plugin may discover branches too; the script rejects
+   non-PR builds before allocating an agent. Confirm the GitHub status is
+   reported on the selected head SHA. Logs remain in Jenkins and require
+   appropriate viewing permissions.
 
-   | Parameter | Meaning |
-   | --- | --- |
-   | `PORT_REPOSITORY` | Base repository name, such as `opensslport` or `bashport`; not a URL |
-   | `PR_NUMBER` | Pull request number in that repository |
-   | `PR_HEAD_SHA` | Exact 40-character lowercase head SHA obtained from GitHub |
-
-The job fetches the base repository's `refs/pull/<number>/head`, including for
-fork PRs, and fails before building if it no longer matches the expected SHA.
-The three-hour timeout starts after agent allocation. Build output is available
-in the Jenkins console; no release artifacts are archived.
+The pipeline uses `checkout scm` for the PR revision selected by the
+multibranch job, checks its commit, and separately checks out the pinned
+trusted `meta` tooling revision. The three-hour timeout starts after agent
+allocation. Build output is available in the Jenkins console; no release
+artifacts are archived.
 
 #### GitHub integration and rollout
 
@@ -83,19 +99,15 @@ This addition deliberately does not switch existing workflows to a job that
 has not yet been provisioned. It does not unblock `pull_request_target` runs
 rejected by GitHub's Actions event policy.
 
-After manually validating this job on z/OS, deploy the
-[GitHub App broker](../web/pr_build_broker/README.md). It obtains approved
-repository and PR information from GitHub, submits the head SHA to Jenkins,
-and reports the result against that SHA. Repository-name validation is not
-authorization: the broker enforces an approved repository list and requires
-maintainer approval for fork PRs. Keep Jenkins API credentials in the broker,
-not on the PR worker.
-
 Before retiring the old GitHub trigger, verify internal and approved fork PRs,
-a PR updated between submission and checkout, build failure propagation, and
-worker isolation. Replace the old secret-bearing PR/comment trigger and handle
-auto-merge separately; do not simply redirect the existing workflow to this job
-or broadly allow `pull_request_target`. Changes to the shared workflow and
+a new commit after approval, build failure propagation, status on the correct
+SHA, and worker isolation. Review Jenkins status context and required-check
+source in branch protection. After the pilot, expand the configuration to
+approved ports, e.g. through an Organization Folder after verifying its default
+pipeline and approval settings. Avoid running both build systems on the same PR.
+Replace the old secret-bearing PR/comment trigger and handle `/run tests`,
+manual dispatch, and auto-merge separately. The special `meta` alternate-source
+build remains unsupported. Changes to the shared workflow and
 `data/build_and_test.yml` must be coordinated with their callers across ports.
 
 Local shell checks (these do not replace Jenkins/z/OS validation):
