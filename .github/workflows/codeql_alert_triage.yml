@@ -1,6 +1,11 @@
 name: "CodeQL Alert Triage & Remediation"
 
 on:
+  schedule:
+    # Monthly full-repository triage of the port repos below (3rd of the month, 03:00 UTC).
+    # CodeQL itself rescans weekly, so these results are at most a week old. Reports go to
+    # each job's summary; nothing is posted to a PR or issue.
+    - cron: '0 3 3 * *'
   workflow_dispatch:
     inputs:
       repo:
@@ -34,6 +39,7 @@ jobs:
   triage:
     if: |
       github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'schedule' && github.repository_owner == 'zopencommunity') ||
       (
         github.event_name == 'issue_comment' &&
         contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association) &&
@@ -43,6 +49,12 @@ jobs:
         )
       )
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Scheduled runs triage each port repo; manual and slash-command runs use one empty entry
+        # and take the repo from their inputs.
+        repo: ${{ fromJSON(github.event_name == 'schedule' && '["gitport","makeport","curlport","gpgport","pinentryport","perlport","lessport","ncursesport","rpmport","dnf5port","vimport","autoconfport"]' || '[""]') }}
     env:
       HAS_CODEQL_APP: ${{ secrets.CODEQL_APP_ID != '' && secrets.CODEQL_APP_PRIVATE_KEY != '' }}
     steps:
@@ -76,7 +88,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
           CODEQL_TRIAGE_ORG: ${{ github.repository_owner }}
-          REPO_INPUT: ${{ inputs.repo }}
+          REPO_INPUT: ${{ matrix.repo || inputs.repo }}
           ALERT_INPUT: ${{ inputs.alert_number }}
           PR_INPUT: ${{ inputs.pr_number }}
           TARGET_ISSUE_INPUT: ${{ inputs.target_issue }}
@@ -130,7 +142,7 @@ jobs:
           cat /tmp/codeql/triage_report.md >> $GITHUB_STEP_SUMMARY
 
       - name: Post Comment to Target Issue
-        if: always() && steps.ai_triage.outcome == 'success'
+        if: always() && steps.ai_triage.outcome == 'success' && github.event_name != 'schedule'
         uses: actions/github-script@v7
         env:
           TARGET_ISSUE: ${{ steps.gather.outputs.target_issue }}

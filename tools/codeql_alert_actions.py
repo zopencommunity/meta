@@ -114,69 +114,81 @@ def validate_verdicts(raw: dict, alerts: list[dict]) -> dict[int, dict]:
     return out
 
 
-def _table(alerts: list[dict], verdicts: dict[int, dict], with_origin: bool, with_fix: bool,
-           last_column: str = "Why it is safe") -> list[str]:
-    header = ["Alert", "Rule", "Severity", "File"]
-    if with_origin:
-        header.append("Origin")
-    header += ["Confidence", "Fix" if with_fix else last_column]
-    lines = ["| " + " | ".join(header) + " |", "|" + "---|" * len(header)]
-    for alert in alerts:
-        v = verdicts[alert["number"]]
-        detail = (v["fix"] or "see alert") if with_fix else ""
-        text = f"**{detail}** {v['rationale']}" if with_fix else v["rationale"]
-        row = [
-            f"[#{alert['number']}]({alert['html_url']})",
-            f"`{alert['rule_id']}`",
-            str(alert["severity"]),
-            f"`{alert['path']}:{alert['start_line']}`",
-        ]
-        if with_origin:
-            row.append(alert.get("origin") or "-")
-        row += [v["confidence"], text.replace("|", "\\|")]
-        lines.append("| " + " | ".join(row) + " |")
-    return lines
+SEVERITY_BADGE = {
+    "critical": ("🔴", "Critical"), "high": ("🔴", "High"), "error": ("🔴", "High"),
+    "medium": ("🟠", "Medium"), "warning": ("🟠", "Medium"),
+    "low": ("🟡", "Low"), "note": ("🟡", "Low"),
+}
+
+
+def _md(value: object) -> str:
+    """Neutralise model- or repo-supplied text before it goes into a GitHub comment."""
+    text = value if isinstance(value, str) else ""
+    return text.replace("<", "&lt;").replace(">", "&gt;").replace("@", "@\u200b").replace("|", "\\|")
+
+
+def _alert_line(alert: dict, detail: str) -> list[str]:
+    emoji, label = SEVERITY_BADGE.get(str(alert["severity"]).lower(), ("🟠", "Medium"))
+    title = _md(alert.get("title") or alert["rule_id"]).replace("[", "(").replace("]", ")")
+    head = f"- {emoji} **{label}** [{title}]({alert['html_url']}) · `{alert['path']}:{alert['start_line']}`"
+    return [head, f"  {detail}"] if detail else [head]
 
 
 def build_report(owner: str, repo: str, alerts: list[dict], verdicts: dict[int, dict], note: str = "",
-                 pr: int | None = None, notes: list[str] | None = None) -> str:
-    """Real issues (with fixes) come first; false positives are listed separately and collapsed."""
-    title = f"## CodeQL Alert Triage: `{owner}/{repo}`" + (f" (PR #{pr})" if pr else "")
-    lines = [title, ""]
-    for text in ([note] if note else []) + list(notes or []):
-        lines += [f"> ⚠️ {text}", ""]
+                 pr: int | None = None, notes: list[str] | None = None, pre_existing: int = 0) -> str:
+    """Compact report: real issues with fixes first, manual review as a link, false positives collapsed.
+
+    In PR mode `alerts` only holds alerts introduced by the PR (pre-existing ones are just counted).
+    """
+    server = os.environ.get("GITHUB_SERVER_URL", "https://github.com").rstrip("/")
+    scope = "new " if pr else ""
+    query = f"?query=pr%3A{pr}+is%3Aopen" if pr else "?query=is%3Aopen"
+    alerts_url = f"{server}/{owner}/{repo}/security/code-scanning{query}"
 
     def pick(kind: str) -> list[dict]:
-        found = [a for a in alerts if verdicts[a["number"]]["verdict"] == kind]
-        # In PR mode, alerts introduced by the PR come first.
-        return sorted(found, key=lambda a: (a.get("origin") != "new", a["number"]))
+        return sorted((a for a in alerts if verdicts[a["number"]]["verdict"] == kind), key=lambda a: a["number"])
 
     real, unsure, fps = pick("true_positive"), pick("needs_review"), pick("false_positive")
-    with_origin = bool(pr)
+
+    if real:
+        headline = "🟡 Changes recommended"
+    elif unsure:
+        headline = "🔍 Manual review needed"
+    else:
+        headline = "🟢 No real issues found"
+    where = f"`{owner}/{repo}`" + (f" PR #{pr}" if pr else "")
+    lines = [f"## CodeQL triage: {where}", "", f"### {headline}", ""]
+    for text in ([note] if note else []) + list(notes or []):
+        lines += [f"> ⚠️ {_md(text)}", ""]
 
     lines += [
-        "| Real issues | Needs review | False positives | Total |",
-        "|---|---|---|---|",
-        f"| {len(real)} | {len(unsure)} | {len(fps)} | {len(alerts)} |",
+        f"{len(alerts)} {scope}alert(s) triaged: {len(real)} real issue(s), "
+        f"{len(unsure)} needing manual review, {len(fps)} false positive(s).",
         "",
     ]
-    if with_origin:
-        new_real = sum(1 for a in real if a.get("origin") == "new")
-        lines += [f"Of the real issues, {new_real} are new in this PR and {len(real) - new_real} already exist on the default branch.", ""]
 
-    lines += [f"### Real issues to fix ({len(real)})", ""]
-    lines += _table(real, verdicts, with_origin, with_fix=True) if real else ["None found."]
-    lines.append("")
-
-    if unsure:
-        lines += [f"### Needs manual review ({len(unsure)})", ""]
-        lines += _table(unsure, verdicts, with_origin, with_fix=False, last_column="What is unclear")
+    if real:
+        lines += [f"**{len(real)} {scope}issue(s) to fix**"]
+        for alert in real:
+            v = verdicts[alert["number"]]
+            fix = _md(v["fix"] or "see the alert")
+            lines += _alert_line(alert, f"**Fix:** {fix}. {_md(v['rationale'])} _(confidence: {v['confidence']})_")
         lines.append("")
 
+    if unsure:
+        lines += [f"**{len(unsure)} {scope}alert(s) need manual review.** "
+                  f"[View them on the code scanning page]({alerts_url}).", ""]
+
     if fps:
-        lines += [f"<details><summary>False positives ({len(fps)})</summary>", ""]
-        lines += _table(fps, verdicts, with_origin, with_fix=False)
+        lines += [f"<details><summary>{len(fps)} {scope}false positive(s)</summary>", ""]
+        for alert in fps:
+            v = verdicts[alert["number"]]
+            lines += _alert_line(alert, f"{_md(v['rationale'])} _(confidence: {v['confidence']})_")
         lines += ["", "</details>", ""]
+
+    if pr and pre_existing:
+        lines += [f"_{pre_existing} pre-existing alert(s) on the default branch are not shown. "
+                  f"[All alerts]({server}/{owner}/{repo}/security/code-scanning?query=is%3Aopen)._", ""]
     return "\n".join(lines)
 
 
@@ -201,9 +213,25 @@ def main() -> int:
     data = json.loads(alerts_file.read_text(encoding="utf-8"))
     owner, repo, alerts = data["owner"], data["repo"], data["alerts"]
     pr, facts_notes = data.get("pr"), data.get("notes", [])
+    pre_existing = int(data.get("pre_existing") or 0)
     if not (REPO_NAME_RE.match(owner) and REPO_NAME_RE.match(repo)):
         sys.stderr.write("Error: invalid repository in alerts JSON\n")
         return 1
+    if not alerts:
+        # Nothing to classify. For a PR this is the common case: say so briefly.
+        if pr:
+            server = os.environ.get("GITHUB_SERVER_URL", "https://github.com").rstrip("/")
+            text = f"## CodeQL triage: `{owner}/{repo}` PR #{pr}\n\n### 🟢 No new CodeQL alerts in this PR\n\n"
+            for item in facts_notes:
+                text += f"> ⚠️ {_md(item)}\n\n"
+            if pre_existing:
+                text += (f"_{pre_existing} pre-existing alert(s) on the default branch are not shown. "
+                         f"[All alerts]({server}/{owner}/{repo}/security/code-scanning?query=is%3Aopen)._\n")
+        else:
+            text = facts
+        report_path.write_text(text, encoding="utf-8")
+        print("No alerts to classify.")
+        return 0
 
     note = ""
     try:
@@ -214,7 +242,8 @@ def main() -> int:
         verdicts = validate_verdicts({}, alerts)
         note = "AI classification was unavailable for this run, so every alert needs manual review."
 
-    report_path.write_text(build_report(owner, repo, alerts, verdicts, note, pr, facts_notes), encoding="utf-8")
+    report_path.write_text(build_report(owner, repo, alerts, verdicts, note, pr, facts_notes, pre_existing),
+                           encoding="utf-8")
     print(f"Wrote report for {len(alerts)} alerts to {report_path}")
     return 0
 

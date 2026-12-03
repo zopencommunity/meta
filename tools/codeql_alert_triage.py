@@ -272,6 +272,37 @@ def check_freshness(owner: str, repo: str, token: str, pr: int | None, default_b
     return None
 
 
+def write_alerts_json(path: str, owner: str, repo: str, pr: int | None, notes: list[str],
+                      alerts: list[dict], pre_existing: int) -> None:
+    """Write the validated alert list that codeql_alert_actions.py reads."""
+    slim = []
+    for alert in alerts:
+        inst = alert.get("most_recent_instance", {})
+        loc = inst.get("location", {})
+        rule = alert.get("rule", {})
+        slim.append({
+            "number": alert.get("number"),
+            "html_url": alert.get("html_url", ""),
+            "rule_id": rule.get("id", "unknown-rule"),
+            "title": rule.get("description") or rule.get("name") or rule.get("id", "unknown-rule"),
+            "severity": alert_severity(alert),
+            "path": loc.get("path", ""),
+            "start_line": loc.get("start_line", 1),
+            "end_line": loc.get("end_line", loc.get("start_line", 1)),
+            "origin": alert.get("_origin"),
+        })
+    json_path = Path(path)
+    json_path.parent.mkdir(parents=True, exist_ok=True)
+    json_path.write_text(json.dumps({
+        "owner": owner,
+        "repo": repo,
+        "pr": pr,
+        "notes": notes,
+        "pre_existing": pre_existing,
+        "alerts": slim,
+    }, indent=2), encoding="utf-8")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Gather CodeQL alerts and code context for AI triage.")
     parser.add_argument("--repo", help="Repository to analyze (e.g., 'curlport' or 'zopencommunity/curlport')")
@@ -325,6 +356,7 @@ def main() -> int:
     fetch_error = None
     repo_info = None
     notes: list[str] = []
+    pre_existing = 0  # PR mode: alerts already open on the default branch (not triaged or shown)
 
     # Strictly validate repository owner and name format
     if not REPO_NAME_RE.match(owner) or not REPO_NAME_RE.match(repo_name):
@@ -372,11 +404,16 @@ def main() -> int:
             if pr_mode:
                 base_alerts, base_err = fetch_alerts(owner, repo_name, token)
                 if base_err:
-                    notes.append("Could not fetch default-branch alerts, so new vs pre-existing could not be determined.")
+                    notes.append("Could not fetch default-branch alerts, so new vs pre-existing could not be "
+                                 "determined; all alerts on this PR are shown.")
                 else:
                     known = {alert_key(a) for a in base_alerts}
                     for a in alerts_data:
                         a["_origin"] = "pre-existing" if alert_key(a) in known else "new"
+                    # A PR only reports what it introduces. Pre-existing alerts are counted, not triaged,
+                    # so they do not use up the --max-alerts budget or the model's attention.
+                    pre_existing = sum(1 for a in alerts_data if a["_origin"] == "pre-existing")
+                    alerts_data = [a for a in alerts_data if a["_origin"] == "new"]
             freshness = check_freshness(owner, repo_name, token, pr if pr_mode else None, default_branch)
             if freshness:
                 notes.append(freshness)
@@ -420,10 +457,16 @@ def main() -> int:
         return 0
 
     if not alerts_data:
-        lines.append("> ℹ️ **No open CodeQL alerts found** for this repository.")
+        if pr_mode:
+            lines.append(f"> ℹ️ **No new CodeQL alerts in this pull request.** "
+                         f"{pre_existing} pre-existing alert(s) on the default branch are not shown.")
+        else:
+            lines.append("> ℹ️ **No open CodeQL alerts found** for this repository.")
         lines.append("")
         out_path.write_text("\n".join(lines), encoding="utf-8")
         print(f"Wrote {len(lines)} lines to {out_path}")
+        if args.json_output:
+            write_alerts_json(args.json_output, owner, repo_name, pr if pr_mode else None, notes, [], pre_existing)
         return 0
 
     lines.append("## Open Alerts to Triage")
@@ -498,29 +541,7 @@ def main() -> int:
     print(f"✅ Successfully wrote facts for {len(alerts_data)} alerts to {out_path}")
 
     if args.json_output:
-        slim = []
-        for alert in alerts_data:
-            inst = alert.get("most_recent_instance", {})
-            loc = inst.get("location", {})
-            slim.append({
-                "number": alert.get("number"),
-                "html_url": alert.get("html_url", ""),
-                "rule_id": alert.get("rule", {}).get("id", "unknown-rule"),
-                "severity": alert_severity(alert),
-                "path": loc.get("path", ""),
-                "start_line": loc.get("start_line", 1),
-                "end_line": loc.get("end_line", loc.get("start_line", 1)),
-                "origin": alert.get("_origin"),
-            })
-        json_path = Path(args.json_output)
-        json_path.parent.mkdir(parents=True, exist_ok=True)
-        json_path.write_text(json.dumps({
-            "owner": owner,
-            "repo": repo_name,
-            "pr": pr if pr_mode else None,
-            "notes": notes,
-            "alerts": slim,
-        }, indent=2), encoding="utf-8")
+        write_alerts_json(args.json_output, owner, repo_name, pr if pr_mode else None, notes, alerts_data, pre_existing)
     return 0
 
 
