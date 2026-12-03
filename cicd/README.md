@@ -62,7 +62,9 @@ PR changes to `meta` itself and the alternate-source build used by
 4. Prefer disposable workers. Workspace deletion is not an environment reset.
    One executor serializes builds on each agent; this pipeline does not impose
    a global job lock, so different isolated agents can build concurrently.
-5. Run **Build with Parameters**, supplying:
+5. After creating the job, run it once to load its pipeline-defined parameters.
+   The initial run without parameters is expected to fail validation. Then use
+   **Build with Parameters**, supplying:
 
    | Parameter | Meaning |
    | --- | --- |
@@ -81,21 +83,13 @@ This addition deliberately does not switch existing workflows to a job that
 has not yet been provisioned. It does not unblock `pull_request_target` runs
 rejected by GitHub's Actions event policy.
 
-After manually validating this job on z/OS, configure a trusted broker or
-GitHub App to obtain the approved repository, PR number, and head SHA from
-GitHub, submit them to `PR-Port-Build`, and report the Jenkins result against
-that same SHA. Repository-name validation is not authorization: the trigger
-must enforce an approved repository list and requester permissions, including
-any required approval for fork builds. Keep Jenkins API credentials in the
-trigger service, not on the PR worker.
-
-For a GitHub App, start with read-only **Contents** and **Pull requests**
-permissions, write **Commit statuses**, and a `pull_request` webhook
-subscription. A hosted receiver must verify webhook signatures, deduplicate
-deliveries, authorize requests, and correlate Jenkins results with the submitted
-SHA. Add `issue_comment` only if implementing an authorized `/run tests` command.
-An App registration alone does not provide this receiver. Do not grant the
-build-trigger App merge permissions.
+After manually validating this job on z/OS, deploy the
+[GitHub App broker](../web/pr_build_broker/README.md). It obtains approved
+repository and PR information from GitHub, submits the head SHA to Jenkins,
+and reports the result against that SHA. Repository-name validation is not
+authorization: the broker enforces an approved repository list and requires
+maintainer approval for fork PRs. Keep Jenkins API credentials in the broker,
+not on the PR worker.
 
 Before retiring the old GitHub trigger, verify internal and approved fork PRs,
 a PR updated between submission and checkout, build failure propagation, and
