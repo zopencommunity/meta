@@ -35,7 +35,82 @@ This directory contains the Jenkins Pipeline scripts (Groovy) used to orchestrat
   * `GENERATE_PAX_RPM`: Boolean flag to enable/disable package generation.
   * `PUBLISH_PYTHON_WHEEL`: Requires and archives wheels produced by the native Python build path.
 
-### 3. Port Publish Pipeline (`publish.groovy`)
+### 3. Pull request build pipeline (`pr-build.groovy`)
+
+This is a separate, build-only pipeline for standard port projects in
+`zopencommunity`. It does not bind credentials, sign or publish packages, trigger
+release jobs, or report GitHub statuses. Keep `Port-Build` for trusted builds.
+PR changes to `meta` itself and the alternate-source build used by
+`.github/workflows/jenkins-test.yml` are not supported by this pipeline.
+
+#### Jenkins setup
+
+1. Create a new **Pipeline** job named `PR-Port-Build`. Restrict job configuration
+   to administrators and build permission to approved maintainers or a dedicated
+   trigger account.
+2. Select **Pipeline script from SCM**, **Git**, repository
+   `https://github.com/zopencommunity/meta.git`, no SCM credentials, and script
+   path `cicd/pr-build.groovy`. Pin the branch specifier to a reviewed full commit
+   SHA containing the script. `checkout scm` uses this configuration for the
+   build tooling too; do not make it depend on PR parameters.
+3. Configure an agent labelled `pr-zos` with a credential-free z/OS toolchain
+   already on `PATH`. Do not source the trusted build's `/jenkins/.env`.
+   Give its dedicated OS identity only the required filesystem, dataset, and
+   network access. It must not read trusted jobs' files or modify shared tools.
+   Dependency installations must use isolated writable directories:
+   `--no-set-active` does not prevent dependency installation.
+4. Prefer disposable workers. Workspace deletion is not an environment reset.
+   One executor serializes builds on each agent; this pipeline does not impose
+   a global job lock, so different isolated agents can build concurrently.
+5. Run **Build with Parameters**, supplying:
+
+   | Parameter | Meaning |
+   | --- | --- |
+   | `PORT_REPOSITORY` | Base repository name, such as `opensslport` or `bashport`; not a URL |
+   | `PR_NUMBER` | Pull request number in that repository |
+   | `PR_HEAD_SHA` | Exact 40-character lowercase head SHA obtained from GitHub |
+
+The job fetches the base repository's `refs/pull/<number>/head`, including for
+fork PRs, and fails before building if it no longer matches the expected SHA.
+The three-hour timeout starts after agent allocation. Build output is available
+in the Jenkins console; no release artifacts are archived.
+
+#### GitHub integration and rollout
+
+This addition deliberately does not switch existing workflows to a job that
+has not yet been provisioned. It does not unblock `pull_request_target` runs
+rejected by GitHub's Actions event policy.
+
+After manually validating this job on z/OS, configure a trusted broker or
+GitHub App to obtain the approved repository, PR number, and head SHA from
+GitHub, submit them to `PR-Port-Build`, and report the Jenkins result against
+that same SHA. Repository-name validation is not authorization: the trigger
+must enforce an approved repository list and requester permissions, including
+any required approval for fork builds. Keep Jenkins API credentials in the
+trigger service, not on the PR worker.
+
+For a GitHub App, start with read-only **Contents** and **Pull requests**
+permissions, write **Commit statuses**, and a `pull_request` webhook
+subscription. A hosted receiver must verify webhook signatures, deduplicate
+deliveries, authorize requests, and correlate Jenkins results with the submitted
+SHA. Add `issue_comment` only if implementing an authorized `/run tests` command.
+An App registration alone does not provide this receiver. Do not grant the
+build-trigger App merge permissions.
+
+Before retiring the old GitHub trigger, verify internal and approved fork PRs,
+a PR updated between submission and checkout, build failure propagation, and
+worker isolation. Replace the old secret-bearing PR/comment trigger and handle
+auto-merge separately; do not simply redirect the existing workflow to this job
+or broadly allow `pull_request_target`. Changes to the shared workflow and
+`data/build_and_test.yml` must be coordinated with their callers across ports.
+
+Local shell checks (these do not replace Jenkins/z/OS validation):
+
+```sh
+python3 -m unittest tools.test_pr_build
+```
+
+### 4. Port Publish Pipeline (`publish.groovy`)
 * **Purpose**: Takes `.pax.Z` build artifacts and publishes them to public GitHub releases.
 * **Flow**:
   1. **Fetch Artifacts**: Copies the generated `.pax.Z` package, version, and metadata files from the upstream `Port-Build` job.
