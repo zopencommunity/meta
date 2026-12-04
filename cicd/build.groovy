@@ -136,7 +136,12 @@ BASH'''
             case "${BUILD_LINE}" in
               [Dd][Ee][Vv]) zopen_init_args="${zopen_init_args} --releaseline-dev" ;;
             esac
+            # zopen-init gives ZOPEN_ROOT_PATH precedence over its positional
+            # rootfs argument. Override any inherited value so initialization
+            # cannot be redirected into the node's shared installation.
+            export ZOPEN_ROOT_PATH="${build_rootfs}"
             "${WORKSPACE}/bin/zopen-init" ${zopen_init_args} "${build_rootfs}"
+            unset ZOPEN_ROOT_PATH
             . "${build_rootfs}/etc/zopen-config"
 
             # Sourcing the generated config can reorder PATH; keep the PR's
@@ -205,6 +210,7 @@ BASH'''
     } finally {
       try {
         archiveArtifacts artifacts: '**/install/*.pax.Z,**/install/*.pax.Z.asc,rpms/**/*.rpm,wheels/**/*.whl,**/install/metadata.json,**/*_config.log,**/*_build.log,**/*_check.log,**/*_install.log, **/test.status, **/install/.builddeps, **/install/.version, **/install/.runtimedeps',
+                         excludes: '.zopen/**',
                          allowEmptyArchive: true,
                          fingerprint: true
       } finally {

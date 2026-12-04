@@ -1776,8 +1776,8 @@ checkWritable()
 getReleaseLine()
 {
   jsonConfig="${ZOPEN_ROOTFS}/etc/zopen/config.json"
-  if [ ! -f "${jsonConfig}" ]; then
-    jq -r '.release_line' $jsonConfig
+  if [ -f "${jsonConfig}" ]; then
+    jq -r '.release_line' "$jsonConfig"
   else
     echo "STABLE"
   fi
@@ -1786,8 +1786,8 @@ getReleaseLine()
 getRMProcs()
 {
   jsonConfig="${ZOPEN_ROOTFS}/etc/zopen/config.json"
-  if [ ! -f "${jsonConfig}" ]; then
-    jq -r '.num_rm_procs' $jsonConfig
+  if [ -f "${jsonConfig}" ]; then
+    jq -r '.num_rm_procs' "$jsonConfig"
   else
     echo "5" # default
   fi

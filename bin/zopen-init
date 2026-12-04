@@ -51,11 +51,17 @@ Options:
   --bypass-size-checks
           Bypasses available size checks
 
+  --bootstrap
+          Re-enable installing the bootstrap tools on a rootfs
+          previously created with --no-bootstrap or --minimal.
+
   --no-bootstrap, --minimal
           Do not install curl, jq, gpg, pinentry or meta into
           the new zopen rootfs. Use this when those tools are
           already available on PATH, such as in CI where an
-          existing zopen environment has been sourced.
+          existing zopen environment has been sourced. The
+          setting is recorded in the rootfs and preserved by
+          later --refresh/--re-init operations.
 
   -f, --fs-layout <LAYOUT>
           The filesystem structure to use for installed
@@ -149,6 +155,7 @@ isBot=false # used by jenkins, CI/CD
 bypassPrereqs=false
 bypassSizeCheck=false
 bootstrapTools=true
+bootstrapExplicit=false
 while [ $# -gt 0 ]; do
   case "$1" in
     "-f" | "--fs-layout" )
@@ -164,8 +171,13 @@ while [ $# -gt 0 ]; do
     "--bypass-size-checks")
       bypassSizeCheck=true
       ;;
+    "--bootstrap")
+      bootstrapTools=true
+      bootstrapExplicit=true
+      ;;
     "--no-bootstrap" | "--minimal")
       bootstrapTools=false
+      bootstrapExplicit=true
       ;;
     "--refresh" )
       refresh=true
@@ -322,6 +334,14 @@ init()
   esac
 
   determineRootFileSystem
+
+  # Preserve a previous --no-bootstrap choice across --refresh/--re-init.
+  # An explicit --bootstrap or --no-bootstrap on this invocation wins.
+  if ! ${bootstrapExplicit} && [ -f "${rootfs}/etc/zopen/no-bootstrap" ]; then
+    printVerbose "- Preserving --no-bootstrap setting from ${rootfs}"
+    bootstrapTools=false
+  fi
+
   determineStatsCollection
 
   if ! ${refresh} && ! ${reinitExisting}; then
