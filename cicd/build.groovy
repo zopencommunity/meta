@@ -11,6 +11,8 @@
 //   - GENERATE_PAX_RPM : (default: true) Generate pax and RPM packages. Set to false to skip -gr -sp options
 //   - PUBLISH_PYTHON_WHEEL : Stage Python wheels produced by zopen-build for publication
 //   - NODE_LABEL: Label of the Jenkins node to run on (default: zos)
+//   - META_GITHUB_REPO : optional meta repository URL override
+//   - META_BRANCH : optional meta branch override (defaults to the SCM branch)
 // Output:
 //   - pax.Z artifact is published as a Jenkins artifact
 //   - Python wheels are staged under wheels/ when PUBLISH_PYTHON_WHEEL is true
@@ -48,6 +50,18 @@ BASH'''
       scmBranch = scm.branches[0].name.replaceAll('\\*\\/', '').replaceAll('refs/heads/', '').replaceAll('origin/', '')
     }
 
+    // Use the SCM repository and branch for the meta checkout by default. This
+    // lets a job whose build.groovy comes from a fork or feature branch test the
+    // matching meta changes without requiring them to be merged upstream first.
+    def metaRepo = params.META_GITHUB_REPO ?: "https://github.com/zopencommunity/meta.git"
+    if (!params.META_GITHUB_REPO && scm && scm.getUserRemoteConfigs()) {
+      def scmUrl = scm.getUserRemoteConfigs()[0]?.getUrl()
+      if (scmUrl) {
+        metaRepo = scmUrl
+      }
+    }
+    def metaBranch = params.META_BRANCH ?: scmBranch
+
     // Determine build options
     def extraOptions = ""
     if (force_clang) {
@@ -79,7 +93,9 @@ BASH'''
           "PORT_BRANCH=${port_branch}",
           "PORT_GITHUB_REPO=${port_github_repo}",
           "BUILD_BRANCH=${params.BUILD_BRANCH ?: ''}",
-          "META_BRANCH=${scmBranch}",
+          "BUILD_LINE=${build_line}",
+          "META_BRANCH=${metaBranch}",
+          "META_GITHUB_REPO=${metaRepo}",
           "PORT_SOURCE_URL=${port_source_url}",
           "EXTRA_OPTIONS=${extraOptions}",
           "PAX_RPM_OPTIONS=${paxRpmOptions}",
@@ -93,14 +109,43 @@ BASH'''
             export NO_COLOR=1
             export ZOPEN_IS_BOT=1
             export GIT_UTF8_CCSID=819
+
+            # Every build gets its own zopen rootfs inside the workspace, so
+            # zopen-build cannot leave the port or its dependencies in the
+            # node's shared zopen installation.
+            build_rootfs="${WORKSPACE}/.zopen"
+
             export TMPDIR="${WORKSPACE}/tmp"
             mkdir -p "$TMPDIR"
 
             git init
-            git remote add origin https://github.com/zopencommunity/meta.git
+            git remote add origin "${META_GITHUB_REPO}"
             git fetch --tags --force --depth=1 origin "${META_BRANCH}:refs/remotes/origin/${META_BRANCH}"
             git checkout -f "origin/${META_BRANCH}"
 
+            export PATH="${WORKSPACE}/bin:$PATH"
+
+            # Create a minimal environment with the workspace copy of
+            # zopen-init, so PR changes to the initialisation logic are exercised
+            # too. --no-bootstrap reuses the tools already provided by
+            # /jenkins/.env instead of installing them again. No settings are
+            # inherited from the node's zopen configuration: the release line
+            # follows the Jenkins BUILD_LINE parameter and everything else uses
+            # zopen-init defaults.
+            zopen_init_args="--yes --no-bootstrap --noenable-stats --bypass-prereq-checks --bypass-size-checks"
+            case "${BUILD_LINE}" in
+              [Dd][Ee][Vv]) zopen_init_args="${zopen_init_args} --releaseline-dev" ;;
+            esac
+            # zopen-init gives ZOPEN_ROOT_PATH precedence over its positional
+            # rootfs argument. Override any inherited value so initialization
+            # cannot be redirected into the node's shared installation.
+            export ZOPEN_ROOT_PATH="${build_rootfs}"
+            "${WORKSPACE}/bin/zopen-init" ${zopen_init_args} "${build_rootfs}"
+            unset ZOPEN_ROOT_PATH
+            . "${build_rootfs}/etc/zopen-config"
+
+            # Sourcing the generated config can reorder PATH; keep the PR's
+            # zopen tooling ahead of the node's installed copy.
             export PATH="${WORKSPACE}/bin:$PATH"
 
             if [ ! -z "${BUILD_BRANCH}" ]; then
@@ -150,9 +195,6 @@ BASH'''
               echo "Staged ${wheel_count} Python wheel(s) for publication."
             fi
 
-            # Clean using the workspace version of zopen-clean
-            zopen-clean -c -v
-
             # Clean TMPDIR and restore permissions on test directories
             chmod -Rfh u+rwx "${TMPDIR}" 2>/dev/null || true
             rm -rf "${TMPDIR}" 2>/dev/null || true
@@ -168,6 +210,7 @@ BASH'''
     } finally {
       try {
         archiveArtifacts artifacts: '**/install/*.pax.Z,**/install/*.pax.Z.asc,rpms/**/*.rpm,wheels/**/*.whl,**/install/metadata.json,**/*_config.log,**/*_build.log,**/*_check.log,**/*_install.log, **/test.status, **/install/.builddeps, **/install/.version, **/install/.runtimedeps',
+                         excludes: '.zopen/**',
                          allowEmptyArchive: true,
                          fingerprint: true
       } finally {

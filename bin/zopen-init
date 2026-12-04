@@ -51,6 +51,18 @@ Options:
   --bypass-size-checks
           Bypasses available size checks
 
+  --bootstrap
+          Re-enable installing the bootstrap tools on a rootfs
+          previously created with --no-bootstrap or --minimal.
+
+  --no-bootstrap, --minimal
+          Do not install curl, jq, gpg, pinentry or meta into
+          the new zopen rootfs. Use this when those tools are
+          already available on PATH, such as in CI where an
+          existing zopen environment has been sourced. The
+          setting is recorded in the rootfs and preserved by
+          later --refresh/--re-init operations.
+
   -f, --fs-layout <LAYOUT>
           The filesystem structure to use for installed
           packages on disk; packages will be installed to
@@ -142,6 +154,8 @@ isCollectingStats=false
 isBot=false # used by jenkins, CI/CD
 bypassPrereqs=false
 bypassSizeCheck=false
+bootstrapTools=true
+bootstrapExplicit=false
 while [ $# -gt 0 ]; do
   case "$1" in
     "-f" | "--fs-layout" )
@@ -156,6 +170,14 @@ while [ $# -gt 0 ]; do
       ;;
     "--bypass-size-checks")
       bypassSizeCheck=true
+      ;;
+    "--bootstrap")
+      bootstrapTools=true
+      bootstrapExplicit=true
+      ;;
+    "--no-bootstrap" | "--minimal")
+      bootstrapTools=false
+      bootstrapExplicit=true
       ;;
     "--refresh" )
       refresh=true
@@ -312,6 +334,14 @@ init()
   esac
 
   determineRootFileSystem
+
+  # Preserve a previous --no-bootstrap choice across --refresh/--re-init.
+  # An explicit --bootstrap or --no-bootstrap on this invocation wins.
+  if ! ${bootstrapExplicit} && [ -f "${rootfs}/etc/zopen/no-bootstrap" ]; then
+    printVerbose "- Preserving --no-bootstrap setting from ${rootfs}"
+    bootstrapTools=false
+  fi
+
   determineStatsCollection
 
   if ! ${refresh} && ! ${reinitExisting}; then
@@ -429,10 +459,14 @@ EOF
   export ZOPEN_CA="${ZOPEN_ROOTFS}/${ZOPEN_CA_DIR}/${certFileName}"
   caCertDir="${ZOPEN_ROOTFS}/${ZOPEN_CA_DIR}"
   mkdir -p "${caCertDir}"
-  runAndLog "${MYDIR}/zopen-update-cacert -f "${caCertDir}" "
-  [ $? -ne 0 ] && exit $?
-
-  printInfo "- zopen bootstrapping complete"
+  if ${bootstrapTools}; then
+    runAndLog "${MYDIR}/zopen-update-cacert -f "${caCertDir}" "
+    [ $? -ne 0 ] && exit $?
+    printInfo "- zopen bootstrapping complete"
+  else
+    printInfo "- Using existing CA certificate at ${ZOPEN_CA}"
+    printInfo "- zopen environment ready"
+  fi
 }
 
 generateJsonConfiguration()
@@ -596,7 +630,7 @@ processCaCerts()
     if [ -r "${ZOPEN_CA}" ]; then
       printVerbose "- Found existing setting for ZOPEN_CA '${ZOPEN_CA}'; reusing certificate"
       if [ "${ZOPEN_CA}" != "${ZOPEN_ROOTFS}/${ZOPEN_CA_DIR}/${certFileName}" ]; then # avoid cp error
-        cp -f "${ZOPEN_CA}" "${ZOPEN_ROOTFS}/${ZOPEN_CA_DIR}"
+        /bin/cp -f "${ZOPEN_CA}" "${ZOPEN_ROOTFS}/${ZOPEN_CA_DIR}/${certFileName}"
       fi
       cacertFound=true
     else
@@ -610,7 +644,7 @@ processCaCerts()
     cacertlcn="$(findrev "${MYDIR}" "${certFileName}")"
     if [ -e "${cacertlcn}/${certFileName}" ]; then
       printVerbose "- Found default certificate file '${certFileName}'; copying to zopen file system"
-      cp -f "${cacertlcn}/${certFileName}" "${ZOPEN_ROOTFS}/${ZOPEN_CA_DIR}"
+      /bin/cp -f "${cacertlcn}/${certFileName}" "${ZOPEN_ROOTFS}/${ZOPEN_CA_DIR}/${certFileName}"
       cacertFound=true
     else
       printVerbose "Could not locate certificate file in directory structure"
@@ -621,7 +655,7 @@ processCaCerts()
     printVerbose "Attempting relative search for certificate file at '${cacertlcn}'"
     if [ -r "${cacertlcn}" ]; then
       printVerbose "- Found existing certificate file ${certFileName}'; copying to zopen file system"
-      cp -f "${cacertlcn}" "${ZOPEN_ROOTFS}/${ZOPEN_CA_DIR}"
+      /bin/cp -f "${cacertlcn}" "${ZOPEN_ROOTFS}/${ZOPEN_CA_DIR}/${certFileName}"
       cacertFound=true
     else
       printVerbose "Relative search did not locate certificate file"
@@ -656,9 +690,18 @@ deinit()
 
 init
 generateFileSystem
-! ${refresh} && installPrereqs
+if ${bootstrapTools}; then
+  rm -f "${ZOPEN_ROOTFS}/etc/zopen/no-bootstrap"
+else
+  touch "${ZOPEN_ROOTFS}/etc/zopen/no-bootstrap"
+fi
+if ! ${refresh} && ${bootstrapTools}; then
+  installPrereqs
+fi
 generateJsonConfiguration
 generateZopenConfig
 generateAnalyticsConfiguration
-updateBootstrappedTools
+if ${bootstrapTools}; then
+  updateBootstrappedTools
+fi
 deinit

@@ -646,8 +646,17 @@ elif [ -f ".env" ]; then
 fi
 cd \${curdir}  >/dev/null 2>&1
 EOF
-        printInfo "- Sourcing environment to run any setup."
-        cd "${baseinstalldir}/${name}/${name}" && ./setup.sh
+        # A --no-bootstrap rootfs deliberately has no bootstrapped tooling.
+        # meta's setup script runs 'zopen init --refresh', which would install
+        # curl, jq, gpg, pinentry and meta again. Skip that one setup script and
+        # mark it complete so later .env sourcing does not retry it.
+        if [ "${name}" = "meta" ] && [ -f "${ZOPEN_ROOTFS}/etc/zopen/no-bootstrap" ]; then
+          printInfo "- Skipping meta setup for --no-bootstrap rootfs."
+          touch "${baseinstalldir}/${installdirname}/.installed"
+        else
+          printInfo "- Sourcing environment to run any setup."
+          cd "${baseinstalldir}/${name}/${name}" && ./setup.sh
+        fi
       fi
     fi
     if ${unInstallOldVersion}; then
