@@ -670,6 +670,11 @@ deinit()
 
 init
 generateFileSystem
+if ${bootstrapTools}; then
+  rm -f "${ZOPEN_ROOTFS}/etc/zopen/no-bootstrap"
+else
+  touch "${ZOPEN_ROOTFS}/etc/zopen/no-bootstrap"
+fi
 if ! ${refresh} && ${bootstrapTools}; then
   installPrereqs
 fi
