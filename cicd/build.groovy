@@ -190,9 +190,6 @@ BASH'''
               echo "Staged ${wheel_count} Python wheel(s) for publication."
             fi
 
-            # Clean using the workspace version of zopen-clean
-            zopen-clean -c -v
-
             # Clean TMPDIR and restore permissions on test directories
             chmod -Rfh u+rwx "${TMPDIR}" 2>/dev/null || true
             rm -rf "${TMPDIR}" 2>/dev/null || true
