@@ -55,9 +55,9 @@ Shared variables (all overridable; defaults in `zopen-lop-lib`):
 
 | Variable | Purpose | Default |
 |---|---|---|
-| `LOP_HOST` | `[user@]host` of the LoP build machine | (see lib) |
+| `LOP_HOST` | `[user@]host` of the LoP build machine | **no default — must be set in the buildenv** |
 | `LOP_SSH` / `LOP_SCP` | ssh/scp commands (rsa-sha2 host key algos) | `/bin/ssh ...` |
-| `LOP_RUSTC`, `LOP_CARGO` | IBM cross toolchain on LoP | GSA rustcross |
+| `LOP_RUSTC`, `LOP_CARGO` | IBM cross toolchain paths on LoP | **no default — must be set in the buildenv** |
 | `RUST_TARGET` | target triple | `s390x-ibm-zos` |
 | `LOP_WORK_DIR` | LoP scratch dir (PID-suffixed) | `/tmp/zopen_rust_cross_$$` |
 | `RUST_CROSS_PROFILE` | cargo profile | `release` |
@@ -152,7 +152,7 @@ The framework generates a `[patch.crates-io]` config on LoP from
 ## Prerequisites
 
 - A LoP host (ppc64le Linux) with:
-  - IBM's cross `rustc` for `s390x-ibm-zos` (rustcross GSA tree)
+  - IBM's cross `rustc` for `s390x-ibm-zos` (set `LOP_RUSTC` to its path)
   - a working cargo (any recent version; the framework falls back to
     `~/.cargo/bin/cargo` if the toolchain-bundled cargo is broken)
   - `base64`, GNU tar, `xxd`
