@@ -1,0 +1,459 @@
+#!/bin/bash
+# zopen-lop-lib
+#
+# Shared library for LoP (Linux on Power) cross-compilation from z/OS.
+# Language-agnostic helpers (connectivity, transfer, remote exec, GOFF
+# verification, z/OS ar re-archiving) plus the mixed-mode Rust driver.
+#
+# Sourced by:
+#   - meta/bin/zopen-rust-cross-compile  (thin driver)
+#   - port buildenvs (e.g. gitport) via:  source .../zopen-lop-lib
+#
+# All transfers are direct z/OS -> LoP /bin/ssh + /bin/scp (no Mac
+# intermediary, no Flask relay). Variables intended for the remote side are
+# passed on the ssh command line so they expand on the z/OS side only
+# (avoids the $$ heredoc bug - see SSH_VARIABLE_BUG_FIX.md).
+#
+# This file is a library: it does not execute anything at source time.
+
+# ---------------------------------------------------------------------------
+# Configuration defaults (environment / buildenv may override)
+# ---------------------------------------------------------------------------
+[ -n "${ZOPEN_LOP_LIB_SOURCED:-}" ] && return 0  # guard against double-source
+ZOPEN_LOP_LIB_SOURCED=1
+
+LOP_HOST="${LOP_HOST:-Harithamma-D@fxcomp9-01.dev.fyre.ibm.com}"
+LOP_SSH_OPTS="${LOP_SSH_OPTS:--o HostKeyAlgorithms=rsa-sha2-512,rsa-sha2-256}"
+LOP_SSH="${LOP_SSH:-/bin/ssh $LOP_SSH_OPTS}"
+LOP_SCP="${LOP_SCP:-/bin/scp -o HostKeyAlgorithms=rsa-sha2-512,rsa-sha2-256}"
+
+# IBM cross Rust toolchain on LoP (runs on ppc64le, targets s390x-ibm-zos,
+# produces GOFF object files)
+LOP_RUSTC="${LOP_RUSTC:-/gsa/rtpgsa-p11/09/rustcross/v186/lop/rustcross/260610/usr/local/bin/rustc}"
+LOP_CARGO="${LOP_CARGO:-/gsa/rtpgsa-p11/09/rustcross/v186/lop/rustcross/260610/usr/local/bin/cargo}"
+RUST_TARGET="${RUST_TARGET:-s390x-ibm-zos}"
+
+# Scratch dir on LoP for this build (PID-suffixed, expanded on z/OS side!)
+LOP_WORK_DIR="${LOP_WORK_DIR:-/tmp/zopen_rust_cross_$$}"
+
+RUST_CROSS_PROFILE="${RUST_CROSS_PROFILE:-release}"
+RUST_CROSS_FAIL_FAST="${RUST_CROSS_FAIL_FAST:-0}"
+RUST_CROSS_KEEP_WORKDIR="${RUST_CROSS_KEEP_WORKDIR:-1}"
+# RUST_CROSS_MODE: mixed | pure | off | auto   (port buildenv normally sets it;
+# default resolved at call time by lop_resolve_mode, not here, so a buildenv
+# can use ${RUST_CROSS_MODE:-mixed} after sourcing this lib)
+
+# ---------------------------------------------------------------------------
+# lop_check — connectivity + toolchain existence on LoP
+# Returns 0 if usable, 1 otherwise. Echoes diagnostics.
+# ---------------------------------------------------------------------------
+lop_check() {
+  echo "[INFO] Checking LoP connectivity: $LOP_HOST"
+  if ! $LOP_SSH "$LOP_HOST" "echo 'Connection OK'" >/dev/null 2>&1; then
+    echo "[ERROR] Cannot connect to LoP host via /bin/ssh: $LOP_HOST"
+    return 1
+  fi
+  echo "[INFO] SSH connection to LoP OK"
+  if ! $LOP_SSH "$LOP_HOST" "test -x '$LOP_RUSTC'" >/dev/null 2>&1; then
+    echo "[ERROR] Cross rustc not found/executable on LoP: $LOP_RUSTC"
+    return 1
+  fi
+  if ! $LOP_SSH "$LOP_HOST" "test -x '$LOP_CARGO'" >/dev/null 2>&1; then
+    echo "[ERROR] Cross cargo not found/executable on LoP: $LOP_CARGO"
+    return 1
+  fi
+  echo "[INFO] Cross Rust toolchain on LoP OK"
+  return 0
+}
+
+# ---------------------------------------------------------------------------
+# lop_mkdir / lop_cleanup — scratch dir lifecycle on LoP
+# ---------------------------------------------------------------------------
+lop_mkdir() {
+  $LOP_SSH "$LOP_HOST" "mkdir -p $LOP_WORK_DIR"
+}
+
+lop_cleanup() {
+  if [ "$RUST_CROSS_KEEP_WORKDIR" = "1" ] && [ "$1" = "on-failure" ]; then
+    echo "[INFO] Keeping LoP work dir for debugging: $LOP_WORK_DIR"
+    return 0
+  fi
+  $LOP_SSH "$LOP_HOST" "rm -rf $LOP_WORK_DIR" 2>/dev/null
+}
+
+# ---------------------------------------------------------------------------
+# lop_put_tar / lop_get_tar — tar.gz + scp both directions
+#   lop_put_tar <local.tar.gz>
+#   lop_get_tar <remote-relative-path> <local-dest>
+# ---------------------------------------------------------------------------
+lop_put_tar() {
+  lop_tarball="$1"
+  lop_mkdir || return 1
+  $LOP_SCP -q "$lop_tarball" "$LOP_HOST:$LOP_WORK_DIR/" || {
+    echo "[ERROR] Failed to transfer $lop_tarball to LoP"
+    return 1
+  }
+  return 0
+}
+
+lop_get_tar() {
+  lop_remote_rel="$1"; lop_local_dest="$2"
+  # IMPORTANT: binary-safe transfer. Plain scp is text-converted by the z/OS
+  # scp stack (EBCDIC corruption: 1f8b -> 1f2b), and even 'ssh cat' can be
+  # affected by zoslib file-tagging env hooks during a zopen build. base64
+  # wrapping is immune to any codepage conversion.
+  $LOP_SSH "$LOP_HOST" "base64 '$LOP_WORK_DIR/$lop_remote_rel'" \
+    | base64 -d > "$lop_local_dest" || {
+    echo "[ERROR] Failed to retrieve $lop_remote_rel from LoP"
+    return 1
+  }
+  return 0
+}
+
+# ---------------------------------------------------------------------------
+# lop_exec — run a remote script via quoted heredoc.
+# Pass remote-visible variables as arguments BEFORE the heredoc; they travel
+# on the ssh command line and are assigned inside the quoted heredoc only if
+# you reference them here (see usage in zopen_rust_cross_compile_on_lop).
+#   lop_exec VAR=val ... bash <<'EOFR'
+#   ... $VAR expands on LoP ...
+#   EOFR
+# ---------------------------------------------------------------------------
+lop_exec() {
+  # Build a single remote command with proper quoting: ssh concatenates its
+  # arguments with spaces and the remote shell re-parses them, so values
+  # containing spaces (e.g. EXTRA_CARGO_ARGS="-p tokio --lib") must be
+  # single-quoted for the remote side. Each "$@" element is either a
+  # VAR=value assignment or a plain word (e.g. "bash").
+  _lop_cmd=""
+  for _lop_a in "$@"; do
+    case "$_lop_a" in
+      *=*) _lop_k=${_lop_a%%=*}; _lop_v=${_lop_a#*=}
+           _lop_cmd="$_lop_cmd $_lop_k='$_lop_v'" ;;
+      *)   _lop_cmd="$_lop_cmd $_lop_a" ;;
+    esac
+  done
+  $LOP_SSH "$LOP_HOST" "$_lop_cmd"
+}
+
+# ---------------------------------------------------------------------------
+# lop_verify_goff — check 03 F0 magic on a z/OS-side file (first bytes)
+#   lop_verify_goff <file>
+# ---------------------------------------------------------------------------
+lop_verify_goff() {
+  lop_f="$1"
+  # od is POSIX on z/OS; -An -tx1 gives hex bytes without offset
+  lop_magic=$(od -An -tx1 -N2 "$lop_f" 2>/dev/null | tr -d ' \n')
+  if [ "$lop_magic" = "03f0" ]; then
+    echo "[INFO] GOFF format confirmed (03 F0): $lop_f"
+    return 0
+  fi
+  echo "[ERROR] Not GOFF (magic '$lop_magic', expected '03f0'): $lop_f"
+  return 1
+}
+
+# ---------------------------------------------------------------------------
+# zos_ar_rearchive — re-archive .o files with the z/OS 'ar' into $RUST_PREBUILT
+# (LoP ar format is incompatible with z/OS ar - see AR_FORMAT_FIX.md)
+#   zos_ar_rearchive <objects-dir> <dest-archive>
+# ---------------------------------------------------------------------------
+zos_ar_rearchive() {
+  lop_objdir="$1"; lop_dest="$2"
+  lop_count=
+  lop_count=$(ls "$lop_objdir"/*.o 2>/dev/null | wc -l)
+  [ "$lop_count" -gt 0 ] || { echo "[ERROR] No .o files in $lop_objdir"; return 1; }
+  mkdir -p "$(dirname "$lop_dest")"
+  echo "[INFO] Re-archiving $lop_count objects with z/OS ar -> $lop_dest"
+  rm -f "$lop_dest"
+  ar rcs "$lop_dest" "$lop_objdir"/*.o || {
+    echo "[ERROR] z/OS ar failed to create $lop_dest"
+    return 1
+  }
+  ls -lh "$lop_dest"
+  echo "[INFO] Pre-built Rust library ready: $lop_dest"
+  return 0
+}
+
+# ---------------------------------------------------------------------------
+# lop_rust_manifest — build the list of Rust files to transfer (mixed mode).
+# POSIX find + grep filtering: z/OS USS find lacks -not/-path.
+# Writes manifest to stdout relative to the current directory.
+# ---------------------------------------------------------------------------
+lop_rust_manifest() {
+  {
+    [ -f Cargo.lock ] && echo "Cargo.lock"
+    [ -f build.rs ] && echo "build.rs"
+    # rust-zos vendor manifest (patched dep crates staged by a port buildenv)
+    [ -f rust-zos-vendor.txt ] && echo "rust-zos-vendor.txt"
+    # crate sources often include_str! READMEs and read LICENSE files
+    # (esp. in monorepos where each member has its own)
+    find . \( -name "README*" -o -name "LICENSE*" -o -name "COPYING*" \) 2>/dev/null | grep -v "^\./target/"
+    find . -name "*.rs" 2>/dev/null | grep -v "^\./target/"
+    find . -name "Cargo.toml" 2>/dev/null | grep -v "^\./target/"
+    # ALL Cargo.toml files - workspaces have one per member
+    find . -name "*.toml" 2>/dev/null | grep -v "^\./target/" | grep -v "Cargo.toml$"
+  } | sort -u
+}
+
+# ---------------------------------------------------------------------------
+# zopen_rust_cross_compile_on_lop — the full mixed-mode flow.
+# Run from the port source directory (where Cargo.toml lives).
+# Produces $RUST_PREBUILT (z/OS-ar archive of GOFF objects).
+# ---------------------------------------------------------------------------
+zopen_rust_cross_compile_on_lop() {
+  echo ""
+  echo "========================================================================"
+  echo "Rust Cross-Compilation: z/OS -> LoP ($LOP_HOST)"
+  echo "========================================================================"
+
+  # 0. Connectivity + toolchain check first
+  lop_check || return 1
+
+  # 1. Build manifest of Rust files (only Rust code goes to LoP)
+  lop_manifest="rust_transfer_manifest.txt"
+  if [ -n "${RUST_MANIFEST:-}" ] && [ -f "$RUST_MANIFEST" ]; then
+    cp "$RUST_MANIFEST" "$lop_manifest"
+  else
+    lop_rust_manifest > "$lop_manifest"
+  fi
+  echo "[INFO] Rust file manifest: $(wc -l < "$lop_manifest") files"
+
+  # 2. Create source tarball and push it to LoP
+  lop_src_tarball="/tmp/rust_src_$$.tar.gz"
+  tar czf "$lop_src_tarball" -T "$lop_manifest" 2>/dev/null || {
+    echo "[ERROR] Failed to create source tarball"
+    return 1
+  }
+  echo "[INFO] Transferring Rust source to LoP: $LOP_WORK_DIR"
+  lop_put_tar "$lop_src_tarball" || { rm -f "$lop_src_tarball"; return 1; }
+  rm -f "$lop_src_tarball"
+
+  # 3. Build on LoP. Quoted heredoc: everything expands on LoP except the
+  #    variables we pass on the ssh command line.
+  #    Note: the IBM cross rustc produces archives in the z/OS-native 'ZL'
+  #    format (magic bytes 5a4c, EBCDIC member table) which the z/OS linker
+  #    accepts directly. If a ZL-format .a is found it is shipped as-is; the
+  #    extract-objects path is only a fallback for toolchains that emit
+  #    standard (Linux ar) archives.
+  echo "[INFO] Building Rust on LoP (target: $RUST_TARGET, profile: $RUST_CROSS_PROFILE)..."
+  if ! lop_exec \
+      WORK_DIR="$LOP_WORK_DIR" \
+      RUSTC_BIN="$LOP_RUSTC" \
+      CARGO_BIN="$LOP_CARGO" \
+      RUST_TARGET_TRIPLE="$RUST_TARGET" \
+      PROFILE="$RUST_CROSS_PROFILE" \
+      EXTRA_CARGO_ARGS="${RUST_CARGO_FEATURES:-}" \
+      VERIFY_ONLY="${RUST_CROSS_VERIFY_ONLY:-0}" \
+      bash <<'EOFBUILD'
+set -e
+cd "$WORK_DIR"
+tar xzf *.tar.gz
+
+# Neutralize rustup toolchain pinning: rust-toolchain(.toml) would redirect
+# the rustup cargo shim to a native toolchain instead of our cross rustc
+[ -f rust-toolchain.toml ] && mv rust-toolchain.toml rust-toolchain.toml.off || true
+[ -f rust-toolchain ] && mv rust-toolchain rust-toolchain.off || true
+
+# If the port ships patched dependency crates (vendored for z/OS), wire them
+# in via [patch.crates-io]. Layout: vendor/<name>/ dirs + rust-zos-vendor.txt
+# listing "<crate-name>=vendor/<name>" lines.
+if [ -f rust-zos-vendor.txt ]; then
+  mkdir -p .cargo
+  {
+    echo "[patch.crates-io]"
+    while IFS="=" read -r vname vdir; do
+      [ -n "$vname" ] && echo "$vname = { path = \"$WORK_DIR/$vdir\" }"
+    done < rust-zos-vendor.txt
+  } > .cargo/config.toml
+  echo "[LoP] z/OS patched-crate vendor config applied:"
+  cat .cargo/config.toml
+fi
+
+# Resolve a working cargo: the toolchain-bundled cargo may fail on LoP
+# (e.g. missing libcrypto.so.1.1); fall back to the user's rustup cargo.
+CARGO="$CARGO_BIN"
+if ! "$CARGO" --version >/dev/null 2>&1; then
+  if [ -x "$HOME/.cargo/bin/cargo" ] && "$HOME/.cargo/bin/cargo" --version >/dev/null 2>&1; then
+    echo "[LoP] NOTE: $CARGO_BIN unusable on this host; using ~/.cargo/bin/cargo"
+    CARGO="$HOME/.cargo/bin/cargo"
+  else
+    echo "[LoP] ERROR: no working cargo found"; exit 1
+  fi
+fi
+
+echo "[LoP] Building: RUSTC=$RUSTC_BIN $CARGO build --profile $PROFILE --target $RUST_TARGET_TRIPLE $EXTRA_CARGO_ARGS"
+RUSTC="$RUSTC_BIN" "$CARGO" build --profile "$PROFILE" --target "$RUST_TARGET_TRIPLE" $EXTRA_CARGO_ARGS
+
+# 'cargo build --profile release' writes to target/<triple>/release;
+# --release is equivalent and also writes there. Handle both spellings.
+OUTDIR="$WORK_DIR/target/$RUST_TARGET_TRIPLE/$PROFILE"
+[ -d "$OUTDIR" ] || OUTDIR="$WORK_DIR/target/$RUST_TARGET_TRIPLE/release"
+
+# Verify-only mode: for library crates (rlib-only, no staticlib) the build
+# itself is the validation; no artifact to ship back.
+if [ "$VERIFY_ONLY" = "1" ]; then
+  echo "[LoP] VERIFY-ONLY: build succeeded for $RUST_TARGET_TRIPLE (rlib in $OUTDIR)"
+  echo OK > "$WORK_DIR/.zos-verified"
+  echo "[LoP] Build complete"
+  exit 0
+fi
+
+# Find the primary static library artifact (deps/ holds the hashed names)
+LIB=$(find "$OUTDIR" -name "lib*.a" | sort -r | head -1)
+[ -n "$LIB" ] || { echo "[LoP] ERROR: no lib*.a produced"; exit 1; }
+
+echo "[LoP] Primary artifact: $LIB"
+MAGIC=$(xxd -p -l 2 "$LIB" 2>/dev/null | tr -d '\n')
+if [ "$MAGIC" = "5a4c" ]; then
+  # z/OS-native 'ZL' archive (IBM cross rustc): ship it as-is - the z/OS
+  # linker consumes this format directly; no extraction/re-archive needed.
+  # IMPORTANT: must be transferred inside a tar.gz - a raw scp of the .a
+  # gets EBCDIC-converted by the z/OS scp stack and corrupts it.
+  echo "[LoP] ZL-format (z/OS-native) archive confirmed"
+  cp "$LIB" "$WORK_DIR/rust_lib.a"
+  tar czf "$WORK_DIR/rust_lib.tar.gz" -C "$WORK_DIR" rust_lib.a
+  echo "ZL" > "$WORK_DIR/archive_format.txt"
+else
+  # Standard archive: extract GOFF .o files for re-archiving with z/OS ar
+  echo "[LoP] Standard archive format (magic $MAGIC); extracting objects"
+  mkdir -p objects
+  cd objects
+  find "$OUTDIR" \( -name "*.rlib" -o -name "*.a" \) | while read -r lib; do
+    d="extract_$(basename "$lib" | tr -c 'a-zA-Z0-9._' '_')"
+    mkdir -p "$d" && cd "$d"
+    ar x "$lib" 2>/dev/null || true
+    find . -name "*.o" -exec cp {} "$WORK_DIR/objects/" \; 2>/dev/null || true
+    cd "$WORK_DIR/objects"
+  done
+  cd "$WORK_DIR"
+  COUNT=$(ls objects/*.o 2>/dev/null | wc -l)
+  echo "[LoP] Extracted $COUNT object files"
+  [ "$COUNT" -gt 0 ] || { echo "[LoP] ERROR: no objects extracted"; exit 1; }
+  MAGIC=$(xxd -p -l 2 "$(ls objects/*.o | head -1)" 2>/dev/null | tr -d '\n')
+  if [ "$MAGIC" = "03f0" ]; then
+    echo "[LoP] GOFF format confirmed (03 F0)"
+  else
+    echo "[LoP] WARNING: first object magic is '$MAGIC' (expected 03f0)"
+  fi
+  tar czf rust_objects.tar.gz -C objects .
+  echo "STD" > "$WORK_DIR/archive_format.txt"
+fi
+echo "[LoP] Build complete"
+EOFBUILD
+  then
+    echo "[ERROR] Rust build on LoP failed"
+    lop_cleanup on-failure
+    return 1
+  fi
+  echo "[INFO] Rust build on LoP completed"
+
+  # Verify-only: the remote build already confirmed compilation; nothing to
+  # retrieve. Stamp locally so zopen_build_all can check it.
+  if [ "${RUST_CROSS_VERIFY_ONLY:-0}" = "1" ]; then
+    lop_cleanup on-success
+    mkdir -p "$(dirname "${RUST_PREBUILT:-.zos-verified}")"
+    echo OK > .zos-verified
+    echo "[INFO] Verify-only cross-compilation PASSED for s390x-ibm-zos"
+    return 0
+  fi
+
+  # 4. Pull the artifacts back to z/OS (always as tar.gz - never raw scp;
+  #     z/OS scp text-converts bare files and corrupts binary archives)
+  lop_obj_tarball="/tmp/rust_objects_$$.tar.gz"
+  echo "[INFO] Transferring Rust artifacts back to z/OS..."
+  if lop_get_tar rust_lib.tar.gz "$lop_obj_tarball" 2>/dev/null \
+     && lop_get_tar archive_format.txt /tmp/rust_archive_format_$$ 2>/dev/null \
+     && grep -q ZL /tmp/rust_archive_format_$$; then
+    # ZL path: the archive is already in z/OS-native format; place it directly
+    rm -f /tmp/rust_archive_format_$$
+    lop_cleanup on-success
+    mkdir -p "$(dirname "$RUST_PREBUILT")"
+    rm -f "$RUST_PREBUILT"
+    tar xzf "$lop_obj_tarball" -C "$(dirname "$RUST_PREBUILT")" rust_lib.a
+    mv "$(dirname "$RUST_PREBUILT")/rust_lib.a" "$RUST_PREBUILT"
+    rm -f "$lop_obj_tarball"
+    # The zopen build env (zoslib _ENCODE_FILE_NEW hooks) makes tar create
+    # extracted files with a text tag (ISO8859-1 T=on); the z/OS binder
+    # refuses to open text-tagged archives. Force binary/untagged.
+    chtag -b "$RUST_PREBUILT" 2>/dev/null
+    # Sanity: verify the ZL magic survived the transfer (ASCII 'ZL' = 5a4c)
+    if [ "$(head -c 2 "$RUST_PREBUILT")" != "ZL" ]; then
+      echo "[ERROR] ZL archive corrupted in transfer (magic is not 'ZL')"
+      return 1
+    fi
+    ls -lh "$RUST_PREBUILT"
+    echo "[INFO] Pre-built Rust library ready (ZL format): $RUST_PREBUILT"
+    return 0
+  fi
+  rm -f "$lop_obj_tarball" /tmp/rust_archive_format_$$
+  lop_get_tar rust_objects.tar.gz "$lop_obj_tarball" || { rm -f "$lop_obj_tarball"; return 1; }
+  lop_cleanup on-success
+
+  # 5. Re-archive on z/OS with the z/OS 'ar' so the port's Makefile can link
+  lop_objtmp="rust_objects_tmp_$$"
+  rm -rf "$lop_objtmp" && mkdir -p "$lop_objtmp"
+  tar xzf "$lop_obj_tarball" -C "$lop_objtmp"
+  rm -f "$lop_obj_tarball"
+
+  # Hard GOFF verification on z/OS side (never ship non-GOFF objects to link)
+  lop_first_o=
+  lop_first_o=$(ls "$lop_objtmp"/*.o 2>/dev/null | head -1)
+  if [ -n "$lop_first_o" ]; then
+    if ! lop_verify_goff "$lop_first_o"; then
+      echo "[ERROR] GOFF verification failed; refusing to use LoP objects"
+      rm -rf "$lop_objtmp"
+      return 1
+    fi
+  fi
+
+  zos_ar_rearchive "$lop_objtmp" "$RUST_PREBUILT"
+  lop_rc=$?
+  rm -rf "$lop_objtmp"
+  return $lop_rc
+}
+
+# ---------------------------------------------------------------------------
+# lop_pure_link — framework-provided final link for pure-Rust ports.
+# Verifies $RUST_PREBUILT and links the final binary on z/OS with clang.
+#   lop_pure_link <output-binary>
+# Uses $RUST_LINK_LIBS for extra z/OS libs.
+# ---------------------------------------------------------------------------
+lop_pure_link() {
+  lop_out="$1"
+  if [ ! -f "$RUST_PREBUILT" ]; then
+    echo "[ERROR] pure mode: prebuilt Rust archive missing: $RUST_PREBUILT"
+    return 1
+  fi
+  echo "[INFO] Linking pure-Rust binary on z/OS: $lop_out"
+  # z/OS defaults: 64-bit + ASCII char mode so Rust byte strings behave like
+  # C strings; ZOPEN_LDFLAGS/RUST_LINK_LIBS add port-specific flags
+  clang -m64 -fzos-le-char-mode=ascii ${ZOPEN_LDFLAGS:-} \
+    -o "$lop_out" "$RUST_PREBUILT" ${RUST_LINK_LIBS:-} || {
+    echo "[ERROR] Link of $lop_out failed"
+    return 1
+  }
+  echo "[INFO] Linked: $lop_out"
+  return 0
+}
+
+# ---------------------------------------------------------------------------
+# lop_resolve_mode — resolve RUST_CROSS_MODE=auto into mixed/pure/off.
+# Echos the resolved mode. Evaluated in the current (source) directory.
+# ---------------------------------------------------------------------------
+lop_resolve_mode() {
+  case "${RUST_CROSS_MODE:-off}" in
+    mixed|pure|off) echo "$RUST_CROSS_MODE"; return 0 ;;
+    auto)
+      if [ ! -f Cargo.toml ]; then
+        echo "off"
+      elif [ -f Makefile ] || [ -n "${ZOPEN_BOOTSTRAP:-}" ]; then
+        echo "mixed"
+      else
+        echo "pure"
+      fi
+      return 0 ;;
+    *)
+      echo "[WARN] Unknown RUST_CROSS_MODE '$RUST_CROSS_MODE'; treating as off" >&2
+      echo "off"; return 0 ;;
+  esac
+}
