@@ -22,15 +22,26 @@
 [ -n "${ZOPEN_LOP_LIB_SOURCED:-}" ] && return 0  # guard against double-source
 ZOPEN_LOP_LIB_SOURCED=1
 
-LOP_HOST="${LOP_HOST:-Harithamma-D@fxcomp9-01.dev.fyre.ibm.com}"
+# ---------------------------------------------------------------------------
+# Configuration. There are NO hardcoded defaults for the LoP host or the
+# cross toolchain: every deployment supplies them via the port buildenv
+# (or the calling environment), e.g.:
+#
+#   export LOP_HOST="user@lop-host.example.com"
+#   export LOP_RUSTC="/path/to/cross/rustc"     # targets s390x-ibm-zos
+#   export LOP_CARGO="/path/to/cargo"           # optional; see heredoc
+#
+# lop_check() fails fast with a clear message if any of these is missing.
+# ---------------------------------------------------------------------------
+LOP_HOST="${LOP_HOST:-}"
 LOP_SSH_OPTS="${LOP_SSH_OPTS:--o HostKeyAlgorithms=rsa-sha2-512,rsa-sha2-256}"
 LOP_SSH="${LOP_SSH:-/bin/ssh $LOP_SSH_OPTS}"
 LOP_SCP="${LOP_SCP:-/bin/scp -o HostKeyAlgorithms=rsa-sha2-512,rsa-sha2-256}"
 
 # IBM cross Rust toolchain on LoP (runs on ppc64le, targets s390x-ibm-zos,
-# produces GOFF object files)
-LOP_RUSTC="${LOP_RUSTC:-/gsa/rtpgsa-p11/09/rustcross/v186/lop/rustcross/260610/usr/local/bin/rustc}"
-LOP_CARGO="${LOP_CARGO:-/gsa/rtpgsa-p11/09/rustcross/v186/lop/rustcross/260610/usr/local/bin/cargo}"
+# produces GOFF object files). No default path - supplied by the buildenv.
+LOP_RUSTC="${LOP_RUSTC:-}"
+LOP_CARGO="${LOP_CARGO:-}"
 RUST_TARGET="${RUST_TARGET:-s390x-ibm-zos}"
 
 # Scratch dir on LoP for this build (PID-suffixed, expanded on z/OS side!)
@@ -48,6 +59,17 @@ RUST_CROSS_KEEP_WORKDIR="${RUST_CROSS_KEEP_WORKDIR:-1}"
 # Returns 0 if usable, 1 otherwise. Echoes diagnostics.
 # ---------------------------------------------------------------------------
 lop_check() {
+  if [ -z "$LOP_HOST" ]; then
+    echo "[ERROR] LOP_HOST is not set. Add it to the port buildenv, e.g.:"
+    echo "          export LOP_HOST="user@lop-host.example.com""
+    return 1
+  fi
+  if [ -z "$LOP_RUSTC" ]; then
+    echo "[ERROR] LOP_RUSTC is not set. Add the IBM cross rustc path to the"
+    echo "        port buildenv, e.g.:"
+    echo "          export LOP_RUSTC="/path/to/rustcross/usr/local/bin/rustc""
+    return 1
+  fi
   echo "[INFO] Checking LoP connectivity: $LOP_HOST"
   if ! $LOP_SSH "$LOP_HOST" "echo 'Connection OK'" >/dev/null 2>&1; then
     echo "[ERROR] Cannot connect to LoP host via /bin/ssh: $LOP_HOST"
@@ -272,7 +294,7 @@ fi
 # Resolve a working cargo: the toolchain-bundled cargo may fail on LoP
 # (e.g. missing libcrypto.so.1.1); fall back to the user's rustup cargo.
 CARGO="$CARGO_BIN"
-if ! "$CARGO" --version >/dev/null 2>&1; then
+if [ -z "$CARGO" ] || ! "$CARGO" --version >/dev/null 2>&1; then
   if [ -x "$HOME/.cargo/bin/cargo" ] && "$HOME/.cargo/bin/cargo" --version >/dev/null 2>&1; then
     echo "[LoP] NOTE: $CARGO_BIN unusable on this host; using ~/.cargo/bin/cargo"
     CARGO="$HOME/.cargo/bin/cargo"
