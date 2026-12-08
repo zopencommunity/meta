@@ -456,28 +456,32 @@ handlePackageInstall()
     location="zopen package cache"
   fi
 
-  # Download the metadata json file
-  # -f ensures HTTP error pages (eg. 504 gateway timeouts) are not saved as the metadata
-  if ! runAndLog "curlCmd -f -L '${metadataJSONURL}' -o '${metadataFile}'" ${redirectToDevNull}; then
+  # Download the metadata json file atomically so concurrent installers cannot
+  # reuse a partially written file.
+  metadataTmp="${metadataFile}.tmp.$$"
+  addCleanupTrapCmd "rm -f '${metadataTmp}'"
+  if ! runAndLog "curlCmd -f -L '${metadataJSONURL}' -o '${metadataTmp}'" ${redirectToDevNull}; then
     printError "Could not download from ${metadataJSONURL}. Correct any errors and potentially retry."
     continue
   fi
-  if ! { [ -s "${metadataFile}" ] && jq empty "${metadataFile}" >/dev/null 2>&1; }; then
+  if ! { [ -s "${metadataTmp}" ] && jq empty "${metadataTmp}" >/dev/null 2>&1; }; then
     printError "Downloaded metadata from ${metadataJSONURL} is not valid JSON - the server may be temporarily unavailable (eg. a gateway timeout). Retry later."
     continue
   fi
+  mv -f "${metadataTmp}" "${metadataFile}"
   pax=${downloadFile}
-  if [ -f "${pax}" ]; then
-    # A previously failed download may have left an HTML error page or truncated file behind;
-    # validate the compress magic bytes before reusing it.
-    paxMagic=$(head -c 2 "${pax}" | od -An -tx1 | tr -d ' \n')
-    if [ "${paxMagic}" != "1f9d" ] && [ "${paxMagic}" != "1f8b" ]; then
-      printWarning "- Existing file '${pax}' in ${location} is not a valid compressed pax - removing and re-downloading."
-      rm -f "${pax}"
-    else
-      printInfo "- Found existing file '${pax}' in ${location}"
-    fi
+  needDownload=false
+  if isValidPax "${pax}"; then
+    printInfo "- Found existing file '${pax}' in ${location}"
   else
+    if [ -e "${pax}" ]; then
+      printWarning "- Existing file '${pax}' in ${location} is not a valid compressed pax - removing and re-downloading."
+    fi
+    rm -f "${pax}"
+    needDownload=true
+  fi
+
+  if ${needDownload}; then
     printInfo "- Downloading ${pax} file from remote to ${location}..."
     if ! ${verbose}; then
       redirectToDevNull="2>/dev/null"
@@ -491,13 +495,21 @@ handlePackageInstall()
     ph=$!
     killph="kill -HUP ${ph}"
     addCleanupTrapCmd "${killph}"
-        
+
     # -f ensures HTTP error pages (eg. 504 gateway timeouts) are not saved as the pax
-    if ! runAndLog "curlCmd -f -L '${downloadURL}' -O ${redirectToDevNull}"; then
+    downloadTmp="tmp.$$.${pax}"
+    addCleanupTrapCmd "rm -f '${downloadTmp}'"
+    if ! runAndLog "curlCmd -f -L '${downloadURL}' -o '${downloadTmp}' ${redirectToDevNull}"; then
       printError "Could not download from ${downloadURL}. Correct any errors and potentially retry."
       continue
     fi
     ${killph} 2> /dev/null # if the timer is not running, the kill will fail
+    if ! isValidPax "${downloadTmp}"; then
+      rm -f "${downloadTmp}"
+      printError "Downloaded file '${pax}' is not a valid compressed pax."
+      continue
+    fi
+    mv -f "${downloadTmp}" "${pax}"
     syslog "${ZOPEN_LOG_PATH}/audit.log" "${LOG_A}" "${CAT_NETWORK},${CAT_PACKAGE},${CAT_FILE}" "DOWNLOAD" "handlePackageInstall" "Downloaded remote file '${pax}'"
   fi
   if [ ! -f "${pax}" ]; then
@@ -646,8 +658,14 @@ elif [ -f ".env" ]; then
 fi
 cd \${curdir}  >/dev/null 2>&1
 EOF
-        printInfo "- Sourcing environment to run any setup."
-        cd "${baseinstalldir}/${name}/${name}" && ./setup.sh
+        # meta's setup runs zopen init --refresh; skip it in a --no-bootstrap rootfs.
+        if [ "${name}" = "meta" ] && [ -f "${ZOPEN_ROOTFS}/etc/zopen/no-bootstrap" ]; then
+          printInfo "- Skipping meta setup for --no-bootstrap rootfs."
+          touch "${baseinstalldir}/${installdirname}/.installed"
+        else
+          printInfo "- Sourcing environment to run any setup."
+          cd "${baseinstalldir}/${name}/${name}" && ./setup.sh
+        fi
       fi
     fi
     if ${unInstallOldVersion}; then
@@ -857,7 +875,7 @@ else
   if [ -z "${ZOPEN_ROOTFS}" ]; then
     printError "Unable to locate zopen file system, \$ZOPEN_ROOTFS is undefined."
   fi
-  downloadDir="${ZOPEN_ROOTFS}/var/cache/zopen"
+  downloadDir=$(getCachePath)
 fi
 
 if [ ! -d "${downloadDir}" ]; then

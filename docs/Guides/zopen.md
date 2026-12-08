@@ -20,6 +20,10 @@ Alternatively, you can download meta via [here](https://github.com/zopencommunit
 ```
 It is possible to reinitialize a system using the ```re-init``` option - doing so will remove the previous configuration though the rootfs can overlap the old filesystem to reuse installed and/or cached packages for example.  Initialisation on a system that has previously had a zopen community configuration should allow some parameters to be copied across, such as Github tokens.
 
+Use ```--minimal``` to create a CI-oriented rootfs without installing the bootstrap tools (curl, jq, gpg, pinentry and meta), collecting usage statistics, or running prerequisite and size checks. Use ```--no-bootstrap``` when only the bootstrap tools should be skipped.
+
+Set `ZOPEN_CACHE_PATH` to override the package download cache location. The default is `${ZOPEN_ROOTFS}/var/cache/zopen`. This is useful for sharing downloads between environments.
+
 ### zopen update-cacert
 
 To update the cacert.pem file, you can use `zopen update-cacert`. This will download the latest cacert.pem file https://curl.se/docs/caextract.html. This cacert.pem file is then used by other tools such as `zopen install` and `zopen build`.

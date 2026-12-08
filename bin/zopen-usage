@@ -283,7 +283,7 @@ create_datafile() {
     size=$(add_dir_size "${dir}")
     total_size=$((total_size + size))
   done
-  size=$(add_dir_size "${zopen_rootfs}/var/cache/zopen")
+  size=$(add_dir_size "$(getCachePath "${zopen_rootfs}")")
   total_size=$((total_size + size))
   size=$(add_dir_size "${zopen_rootfs}/var/lib/zopen")
   total_size=$((total_size + size))

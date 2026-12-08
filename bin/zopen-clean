@@ -38,6 +38,8 @@ Options:
                     case of issues during package maintenance.
   -h, --help, -?    display this help and exit.
   -m, --metadata    cleans and refreshes the metadata for zopen.
+  --keep-latest     with -c, keep only the latest cached version of PACKAGE.
+  --older-than DAYS cleans cached packages older than DAYS.
   -u, --unused [PACKAGE ...]
                     remove versions of PACKAGEs that are available as
                     alternatives, leaving only the currently active version.
@@ -47,6 +49,10 @@ Options:
 
 Examples:
   zopen clean -c    clear the package download cache
+  zopen clean -c --older-than 30
+                    clear cached packages older than 30 days
+  zopen clean -c --keep-latest PACKAGE
+                    remove older cached versions of PACKAGE
   zopen clean -d    analyse the zopen file system and remove dangling symlinks
   zopen clean -u [PACKAGE]
                     remove unused versions for PACKAGE
@@ -164,41 +170,92 @@ cleanDangling()
 
 cleanPackageCache()
 {
+  cachePath=$(getCachePath)
   ${deep} && printInfo "Cleaning cached package files"
+  applied=false
+
+  if ${keepLatest}; then
+    [ -z "$1" ] && printError "--keep-latest requires a package name"
+    if [ -d "${cachePath}" ]; then
+      for needle in $1; do
+        latest=""
+        latestVer=""
+        for pax in "${cachePath}/${needle}"-*.pax.Z; do
+          [ -f "${pax}" ] || continue
+          base=$(basename "${pax}")
+          ver=${base#"${needle}"-}
+          if [ -z "${latest}" ] || compareVersions "${ver}" "${latestVer}"; then
+            latest="${base}"
+            latestVer="${ver}"
+          fi
+        done
+        if [ -z "${latest}" ]; then
+          printInfo "- No cached versions of '${needle}' found"
+          continue
+        fi
+        printInfo "- Keeping latest cached version: ${latest}"
+        for f in "${cachePath}/${needle}"-*; do
+          [ -f "${f}" ] || continue
+          case "$(basename "${f}")" in
+            "${latest}"|"${latest}.json") ;;
+            *) rm -f "${f}" ;;
+          esac
+        done
+        syslog "${ZOPEN_LOG_PATH}/audit.log" "${LOG_A}" "${CAT_FILE}" "CLEAN" "cleanPackageCache" "Older cached versions of '${needle}' in ${cachePath} cleaned."
+      done
+    fi
+    applied=true
+  fi
+
+  if [ -n "${olderThan}" ]; then
+    case "${olderThan}" in
+      *[!0-9]*) printError "--older-than requires a number of days" ;;
+    esac
+    if [ -d "${cachePath}" ]; then
+      printVerbose "Cleaning cache entries older than ${olderThan} days in ${cachePath}"
+      /bin/find "${cachePath}" -type f \( -name '*.pax.Z' -o -name '*.pax.Z.json' \) -mtime +"${olderThan}" -exec rm -f {} \;
+      syslog "${ZOPEN_LOG_PATH}/audit.log" "${LOG_A}" "${CAT_FILE}" "CLEAN" "cleanPackageCache" "Cache entries older than ${olderThan} days in ${cachePath} cleaned"
+      printInfo "- Cache entries older than ${olderThan} days cleaned"
+    fi
+    applied=true
+  fi
+
+  ${applied} && return 0
   # "All" option ignores the input parameter list as it brute force-cleans the cache rather
   # than cherry-pick the files to remove which would be slowed
   if ${all}; then
-    printVerbose "Cleaning all cached packages in ${ZOPEN_ROOTFS}/var/cache/zopen"
+    printVerbose "Cleaning all cached packages in ${cachePath}"
     # If we delete the pax, we need to delete the metadata and vice-versa
-    rm -rf "${ZOPEN_ROOTFS}"/var/cache/zopen/*.pax.Z  # We actively want globbing
-    rm -rf "${ZOPEN_ROOTFS}"/var/cache/zopen/*.pax.Z.json  # We actively want globbing
-    syslog "${ZOPEN_LOG_PATH}/audit.log" "${LOG_A}" "${CAT_FILE}" "CLEAN" "cleanPackageCache" "Main cache in ${ZOPEN_ROOTFS}/var/cache/zopen cleaned"
-    printInfo "- Cache at '${ZOPEN_ROOTFS}/var/cache/zopen' cleaned"
+    rm -rf "${cachePath}"/*.pax.Z  # We actively want globbing
+    rm -rf "${cachePath}"/*.pax.Z.json  # We actively want globbing
+    syslog "${ZOPEN_LOG_PATH}/audit.log" "${LOG_A}" "${CAT_FILE}" "CLEAN" "cleanPackageCache" "Main cache in ${cachePath} cleaned"
+    printInfo "- Cache at '${cachePath}' cleaned"
   else
     for needle in $1; do
-      printVerbose "Cleaning ${ZOPEN_ROOTFS}/var/cache/zopen entries for '${needle}"
-      zosfind "${ZOPEN_ROOTFS}"/var/cache/zopen -name "${needle}-*" -exec rm {} \;
-      syslog "${ZOPEN_LOG_PATH}/audit.log" "${LOG_A}" "${CAT_FILE}" "CLEAN" "cleanPackageCache" "Cache for '${needle}' in ${ZOPEN_ROOTFS}/var/cache/zopen cleaned."
-      printVerbose "- Cleaned cached files for '${needle}' in cache at '${ZOPEN_ROOTFS}/var/cache/zopen'."
+      printVerbose "Cleaning ${cachePath} entries for '${needle}"
+      zosfind "${cachePath}" -name "${needle}-*" -exec rm {} \;
+      syslog "${ZOPEN_LOG_PATH}/audit.log" "${LOG_A}" "${CAT_FILE}" "CLEAN" "cleanPackageCache" "Cache for '${needle}' in ${cachePath} cleaned."
+      printVerbose "- Cleaned cached files for '${needle}' in cache at '${cachePath}'."
     done
   fi
 }
 
 cleanMetadata()
 {
+  cachePath=$(getCachePath)
   ${deep} && printInfo "Cleaning zopen metadata"
   if ${verbose} || ${stats}; then
     lsBefore=$(mktempfile "clean" ".metadata")
     addCleanupTrapCmd "rm -f ${lsBefore}"
     lsAfter=$(mktempfile "clean" ".metadata")
     addCleanupTrapCmd "rm -f ${lsAfter}"
-    ls "${ZOPEN_ROOTFS}/var/cache/zopen" > "$lsBefore" 2>/dev/null || printError "Unable to generate file listing at ${ZOPEN_ROOTFS}/var/cache/zopen. Check permissions and retry."
+    ls "${cachePath}" > "$lsBefore" 2>/dev/null || printError "Unable to generate file listing at ${cachePath}. Check permissions and retry."
   fi
   # Zopen metadata should prefix with the zopen_*
-  printVerbose "Clearing meta info files from ${ZOPEN_ROOTFS}/var/cache/zopen"
-  rm "${ZOPEN_ROOTFS}"/var/cache/zopen/zopen_* > /dev/null 2>&1 || printError "Unable to clear zopen's metadata from ${ZOPEN_ROOTFS}/var/cache/zopen. Check permissions and retry."
+  printVerbose "Clearing meta info files from ${cachePath}"
+  rm "${cachePath}"/zopen_* > /dev/null 2>&1 || printError "Unable to clear zopen's metadata from ${cachePath}. Check permissions and retry."
   if ${verbose} || ${stats}; then
-    ls "${ZOPEN_ROOTFS}/var/cache/zopen" > "$lsAfter" 2>/dev/null || printError "Unable to generate file listing at ${ZOPEN_ROOTFS}/var/cache/zopen. Check permissions and retry."
+    ls "${cachePath}" > "$lsAfter" 2>/dev/null || printError "Unable to generate file listing at ${cachePath}. Check permissions and retry."
     wcBefore=$(wc -l < "$lsBefore")
     wcAfter=$(wc -l < "$lsAfter")
     countDiff=$((wcBefore - wcAfter))
@@ -224,6 +281,8 @@ packagelist=""
 meta=false
 stats=true
 deep=false
+olderThan=""
+keepLatest=false
 
 if [ $# -eq 0 ]; then
   printError "No option provided for cleaning"
@@ -257,6 +316,16 @@ while [ $# -gt 0 ]; do
     ;;
   "-m" | "--metadata")
     meta=true
+    ;;
+  "--keep-latest")
+    keepLatest=true
+    cache=true
+    ;;
+  "--older-than")
+    [ -z "$2" ] && printError "--older-than requires a number of days"
+    olderThan="$2"
+    cache=true
+    shift
     ;;
   "-h" | "--help" | "-?")
     printHelp "${args}"

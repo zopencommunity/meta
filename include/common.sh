@@ -30,6 +30,12 @@ zopenInitialize()
   if [ -z "${ZOPEN_DONT_PROCESS_CONFIG}" ]; then
     processConfig
   fi
+  if [ -n "${ZOPEN_CACHE_PATH}" ]; then
+    case "${ZOPEN_CACHE_PATH}" in
+      /*) ;;
+      *) printError "ZOPEN_CACHE_PATH must be an absolute path: ${ZOPEN_CACHE_PATH}" ;;
+    esac
+  fi
   ZOPEN_ANALYTICS_JSON="${ZOPEN_ROOTFS}/var/lib/zopen/analytics.json"
   ZOPEN_JSON_CACHE_URL="https://github.com/zopencommunity/meta/releases/download/api-cache/zopen_releases.json"
   ZOPEN_JSON_CONFIG="${ZOPEN_ROOTFS}/etc/zopen/config.json"
@@ -1633,11 +1639,12 @@ downloadJSONCache()
   from_readonly=$1
 
   if [ -z "${JSON_CACHE}" ]; then
-    cachedir="${ZOPEN_ROOTFS}/var/cache/zopen"
+    cachedir=$(getCachePath)
     [ ! -e "${cachedir}" ] && mkdir -p "${cachedir}"
     JSON_CACHE="${cachedir}/zopen_releases.json"
     JSON_TIMESTAMP="${cachedir}/zopen_releases.timestamp"
-    JSON_TIMESTAMP_CURRENT="${cachedir}/zopen_releases.timestamp.current"
+    JSON_TIMESTAMP_CURRENT="${cachedir}/zopen_releases.timestamp.current.$$"
+    addCleanupTrapCmd "rm -f '${JSON_TIMESTAMP_CURRENT}'"
 
     cacheIsCurrent=false
     if [ -n "$from_readonly" ]; then
@@ -1687,7 +1694,8 @@ downloadJSONCache()
     fi
 
     if ! ${cacheIsCurrent}; then
-      JSON_CACHE_TMP="${JSON_CACHE}.tmp"
+      JSON_CACHE_TMP="${JSON_CACHE}.tmp.$$"
+      addCleanupTrapCmd "rm -f '${JSON_CACHE_TMP}'"
     # Retry a few times as the asset server can intermittently return gateway errors (eg. 504)
     jsonCacheAttempts=3
     jsonCacheAttempt=1
@@ -1773,11 +1781,30 @@ checkWritable()
   fi
 }
 
+isValidPax()
+{
+  [ -s "$1" ] || return 1
+  _pax_magic=$(/bin/dd if="$1" bs=2 count=1 2>/dev/null | /bin/od -An -tx1 | tr -d ' \n' | tr '[:upper:]' '[:lower:]')
+  case "${_pax_magic}" in
+    1f9d|1f8b) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+getCachePath()
+{
+  if [ -n "${ZOPEN_CACHE_PATH}" ]; then
+    echo "${ZOPEN_CACHE_PATH}"
+  else
+    echo "${1:-${ZOPEN_ROOTFS}}/var/cache/zopen"
+  fi
+}
+
 getReleaseLine()
 {
   jsonConfig="${ZOPEN_ROOTFS}/etc/zopen/config.json"
-  if [ ! -f "${jsonConfig}" ]; then
-    jq -r '.release_line' $jsonConfig
+  if [ -f "${jsonConfig}" ]; then
+    jq -r '.release_line' "$jsonConfig"
   else
     echo "STABLE"
   fi
@@ -1786,8 +1813,8 @@ getReleaseLine()
 getRMProcs()
 {
   jsonConfig="${ZOPEN_ROOTFS}/etc/zopen/config.json"
-  if [ ! -f "${jsonConfig}" ]; then
-    jq -r '.num_rm_procs' $jsonConfig
+  if [ -f "${jsonConfig}" ]; then
+    jq -r '.num_rm_procs' "$jsonConfig"
   else
     echo "5" # default
   fi
