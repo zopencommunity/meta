@@ -7,14 +7,18 @@
 //   - PORT_BRANCH : (default: main)
 //   - PORT_SOURCE_URL : optional alternate source URL passed through to zopen-build as ZOPEN_SOURCE_URL
 //   - BUILD_LINE: dev or stable
+//   - BUILD_BRANCH : optional zopen-build branch override passed through as ZOPEN_GIT_BRANCH
 //   - FORCE_CLANG : Build using clang
 //   - GENERATE_PAX_RPM : (default: true) Generate pax and RPM packages. Set to false to skip -gr -sp options
 //   - PUBLISH_PYTHON_WHEEL : Stage Python wheels produced by zopen-build for publication
-//   - NODE_LABEL: Label of the Jenkins node to run on (default: zos)
+//   - RUN_TESTS : (default: false) Run zopen-build tests
+//   - NODE_LABEL: Label of the node to run on (default: zos)
+//   - node : alias for NODE_LABEL; used when this job is started by the pipeline
+//   - META_GITHUB_REPO : optional meta repository URL override
+//   - META_BRANCH : optional meta branch override (defaults to the SCM branch)
 // Output:
-//   - pax.Z artifact is published as a Jenkins artifact
+//   - pax.Z artifact is published as a build artifact
 //   - Python wheels are staged under wheels/ when PUBLISH_PYTHON_WHEEL is true
-//   - package is copied to /jenkins/build on z/OS zot system
 
 def port_github_repo = params.PORT_GITHUB_REPO ?: ""
 def port_branch      = params.PORT_BRANCH      ?: "main"
@@ -23,7 +27,7 @@ def build_line       = params.BUILD_LINE       ?: ""
 def force_clang      = params.FORCE_CLANG != null ? params.FORCE_CLANG : false
 def generate_pax_rpm = params.GENERATE_PAX_RPM != null ? params.GENERATE_PAX_RPM : true
 def publish_python_wheel = params.PUBLISH_PYTHON_WHEEL != null ? params.PUBLISH_PYTHON_WHEEL : false
-def skip_test        = params.SKIP_TEST != null ? params.SKIP_TEST : false
+def run_tests          = params.RUN_TESTS != null ? params.RUN_TESTS : false
 def node_label       = params.node ?: (params.NODE_LABEL ?: "zos")
 
 node(node_label) {
@@ -48,6 +52,16 @@ BASH'''
       scmBranch = scm.branches[0].name.replaceAll('\\*\\/', '').replaceAll('refs/heads/', '').replaceAll('origin/', '')
     }
 
+    // Test the meta version matching this pipeline's SCM repo and branch.
+    def metaRepo = params.META_GITHUB_REPO ?: "https://github.com/zopencommunity/meta.git"
+    if (!params.META_GITHUB_REPO && scm && scm.getUserRemoteConfigs()) {
+      def scmUrl = scm.getUserRemoteConfigs()[0]?.getUrl()
+      if (scmUrl) {
+        metaRepo = scmUrl
+      }
+    }
+    def metaBranch = params.META_BRANCH ?: scmBranch
+
     // Determine build options
     def extraOptions = ""
     if (force_clang) {
@@ -62,7 +76,8 @@ BASH'''
       paxRpmOptions = ""
     }
 
-    def testOption = skip_test ? "-sc" : ""
+
+    def testOption = run_tests ? "" : "-sc"
 
     cleanWorkspace()
 
@@ -79,28 +94,44 @@ BASH'''
           "PORT_BRANCH=${port_branch}",
           "PORT_GITHUB_REPO=${port_github_repo}",
           "BUILD_BRANCH=${params.BUILD_BRANCH ?: ''}",
-          "META_BRANCH=${scmBranch}",
+          "BUILD_LINE=${build_line}",
+          "META_BRANCH=${metaBranch}",
+          "META_GITHUB_REPO=${metaRepo}",
           "PORT_SOURCE_URL=${port_source_url}",
           "EXTRA_OPTIONS=${extraOptions}",
           "PAX_RPM_OPTIONS=${paxRpmOptions}",
           "PUBLISH_PYTHON_WHEEL=${publish_python_wheel}",
-          "TEST_OPTION=${testOption}"
+          "TEST_OPTION=${testOption}",
         ]) {
           sh '''bash -e -s << \'BASH\'
-            set +e
-            . /jenkins/.env
-            set -e
             export NO_COLOR=1
             export ZOPEN_IS_BOT=1
-            export GIT_UTF8_CCSID=819
+
+            # Keep the build's zopen rootfs inside the workspace.
+            build_rootfs="${WORKSPACE}/.zopen"
+
             export TMPDIR="${WORKSPACE}/tmp"
             mkdir -p "$TMPDIR"
 
             git init
-            git remote add origin https://github.com/zopencommunity/meta.git
+            git remote add origin "${META_GITHUB_REPO}"
             git fetch --tags --force --depth=1 origin "${META_BRANCH}:refs/remotes/origin/${META_BRANCH}"
             git checkout -f "origin/${META_BRANCH}"
 
+            export PATH="${WORKSPACE}/bin:$PATH"
+
+            # Create a minimal workspace rootfs with the checked-out zopen-init.
+            zopen_init_args="--yes --minimal"
+            case "${BUILD_LINE}" in
+              [Dd][Ee][Vv]) zopen_init_args="${zopen_init_args} --releaseline-dev" ;;
+            esac
+            # Prevent an inherited ZOPEN_ROOT_PATH from overriding the workspace rootfs.
+            export ZOPEN_ROOT_PATH="${build_rootfs}"
+            "${WORKSPACE}/bin/zopen-init" ${zopen_init_args} "${build_rootfs}"
+            unset ZOPEN_ROOT_PATH
+            . "${build_rootfs}/etc/zopen-config"
+
+            # Keep workspace tooling first.
             export PATH="${WORKSPACE}/bin:$PATH"
 
             if [ ! -z "${BUILD_BRANCH}" ]; then
@@ -150,12 +181,11 @@ BASH'''
               echo "Staged ${wheel_count} Python wheel(s) for publication."
             fi
 
-            # Clean using the workspace version of zopen-clean
-            zopen-clean -c -v
-
-            # Clean TMPDIR and restore permissions on test directories
-            chmod -Rfh u+rwx "${TMPDIR}" 2>/dev/null || true
-            rm -rf "${TMPDIR}" 2>/dev/null || true
+            # Remove TMPDIR unless it points at the workspace root.
+            if [ -n "${TMPDIR}" ] && [ "${TMPDIR}" != "${WORKSPACE}" ]; then
+              chmod -Rfh u+rwx "${TMPDIR}" 2>/dev/null || true
+              rm -rf "${TMPDIR}" 2>/dev/null || true
+            fi
 
             # Copy built RPMs to workspace for archiving
             if [ -d "rpmbuild/RPMS" ] && [ "$(ls -A "rpmbuild/RPMS" 2>/dev/null)" ]; then
@@ -168,6 +198,7 @@ BASH'''
     } finally {
       try {
         archiveArtifacts artifacts: '**/install/*.pax.Z,**/install/*.pax.Z.asc,rpms/**/*.rpm,wheels/**/*.whl,**/install/metadata.json,**/*_config.log,**/*_build.log,**/*_check.log,**/*_install.log, **/test.status, **/install/.builddeps, **/install/.version, **/install/.runtimedeps',
+                         excludes: '.zopen/**',
                          allowEmptyArchive: true,
                          fingerprint: true
       } finally {

@@ -85,9 +85,9 @@ jobs:
           CAUSE="Triggered by GH Action from PR: ${{ github.event.issue.pull_request.url || github.event.pull_request.url }} - Repo ${repo}, Branch: ${branch}, Source URL: ${source_url}, Build Opts: ${BUILD_BRANCH_OPT}"
 
           ENCODED_CAUSE=$(echo -n "$CAUSE" | jq -s -R -r @uri)
-          JENKINS_JOB_URL="${{ vars.JENKINS_HOST_URL }}/job/Port-Build/buildWithParameters?token=jenkinstest&cause=${ENCODED_CAUSE}"
+          JENKINS_JOB_URL="${{ vars.JENKINS_HOST_URL }}/job/PR-Build-Test/buildWithParameters?token=jenkinstest&cause=${ENCODED_CAUSE}"
 
-          RESPONSE=$(curl -k -X POST -s -i -u "${{ secrets.JENKINS_USER }}:${{ secrets.JENKINS_API_TOKEN }}" "${JENKINS_JOB_URL}" -F PORT_GITHUB_REPO="${repo}" -F PORT_DESCRIPTION="Github CI Test of ${repo}" -F PORT_BRANCH="${branch}" -F GENERATE_PAX_RPM=false ${SOURCE_URL_OPT} ${BUILD_BRANCH_OPT})
+          RESPONSE=$(curl -k -X POST -s -i -u "${{ secrets.JENKINS_USER }}:${{ secrets.JENKINS_API_TOKEN }}" "${JENKINS_JOB_URL}" -F PORT_GITHUB_REPO="${repo}" -F PORT_BRANCH="${branch}" ${SOURCE_URL_OPT} ${BUILD_BRANCH_OPT})
 
           # Extract the queue item number from the response Location header
           QUEUE_NUMBER=$(echo "$RESPONSE" | grep -oP "location: \K(.*)" | tr -d '\r' | xargs basename)
@@ -119,19 +119,19 @@ jobs:
           echo "JENKINS_BUILD_NUMBER=${BUILD_NUMBER}" >> $GITHUB_ENV
 
           echo "Build in progress..."
-          echo "See ${{ vars.JENKINS_HOST_URL }}/job/Port-Build/${BUILD_NUMBER}/console for more details (if you have access)"
+          echo "See ${{ vars.JENKINS_HOST_URL }}/job/PR-Build-Test/${BUILD_NUMBER}/console for more details (if you have access)"
           # Poll the Jenkins API to check if the build has completed
           while true; do
             set +e
-            CURL_OUTPUT=$(curl -k -s -u "${{ secrets.JENKINS_USER }}:${{ secrets.JENKINS_API_TOKEN }}" --header 'Cache-Control: no-cache' --header 'Accept: application/json' "${{ vars.JENKINS_HOST_URL }}/job/Port-Build/${BUILD_NUMBER}/api/json" --fail)
+            CURL_OUTPUT=$(curl -k -s -u "${{ secrets.JENKINS_USER }}:${{ secrets.JENKINS_API_TOKEN }}" --header 'Cache-Control: no-cache' --header 'Accept: application/json' "${{ vars.JENKINS_HOST_URL }}/job/PR-Build-Test/${BUILD_NUMBER}/api/json" --fail)
             if [ $? -gt 0 ]; then
               sleep 30
               echo "Previous curl command failed, try again with Mozilla header"
-              CURL_OUTPUT=$(curl -k -s -u "${{ secrets.JENKINS_USER }}:${{ secrets.JENKINS_API_TOKEN }}" --header 'User-Agent: Mozilla/5.0' --header 'Accept: application/json' "${{ vars.JENKINS_HOST_URL }}/job/Port-Build/${BUILD_NUMBER}/api/json" --fail)
+              CURL_OUTPUT=$(curl -k -s -u "${{ secrets.JENKINS_USER }}:${{ secrets.JENKINS_API_TOKEN }}" --header 'User-Agent: Mozilla/5.0' --header 'Accept: application/json' "${{ vars.JENKINS_HOST_URL }}/job/PR-Build-Test/${BUILD_NUMBER}/api/json" --fail)
               if [ $? -gt 0 ]; then
                 sleep 180
                 echo "Last chance..."
-                CURL_OUTPUT=$(curl -k -s -u "${{ secrets.JENKINS_USER }}:${{ secrets.JENKINS_API_TOKEN }}" --header 'User-Agent: Mozilla/5.0' --header 'Accept: application/json' "${{ vars.JENKINS_HOST_URL }}/job/Port-Build/${BUILD_NUMBER}/api/json" --fail)
+                CURL_OUTPUT=$(curl -k -s -u "${{ secrets.JENKINS_USER }}:${{ secrets.JENKINS_API_TOKEN }}" --header 'User-Agent: Mozilla/5.0' --header 'Accept: application/json' "${{ vars.JENKINS_HOST_URL }}/job/PR-Build-Test/${BUILD_NUMBER}/api/json" --fail)
               fi
             fi
             set -e
@@ -144,7 +144,7 @@ jobs:
           echo ""
           echo "Console output: "
           # Retrieve the console output of the Jenkins job
-          curl -k -s --header 'User-Agent: Mozilla/5.0' "${{ vars.JENKINS_HOST_URL }}/job/Port-Build/${BUILD_NUMBER}/consoleText" -u "${{ secrets.JENKINS_USER }}:${{ secrets.JENKINS_API_TOKEN }}"
+          curl -k -s --header 'User-Agent: Mozilla/5.0' "${{ vars.JENKINS_HOST_URL }}/job/PR-Build-Test/${BUILD_NUMBER}/consoleText" -u "${{ secrets.JENKINS_USER }}:${{ secrets.JENKINS_API_TOKEN }}"
 
           if [ "$(echo "${CURL_OUTPUT}" | jq -r '.result')" != "SUCCESS" ]; then
             echo "Job failed..."
@@ -157,7 +157,7 @@ jobs:
           if [ -n "${{ env.JENKINS_BUILD_NUMBER }}" ]; then
             echo "Cancelling Jenkins job ${{ env.JENKINS_BUILD_NUMBER }}..."
             curl -k -X POST -s --fail -u "${{ secrets.JENKINS_USER }}:${{ secrets.JENKINS_API_TOKEN }}" \
-              "${{ vars.JENKINS_HOST_URL }}/job/Port-Build/${{ env.JENKINS_BUILD_NUMBER }}/stop"
+              "${{ vars.JENKINS_HOST_URL }}/job/PR-Build-Test/${{ env.JENKINS_BUILD_NUMBER }}/stop"
             echo "Jenkins job ${{ env.JENKINS_BUILD_NUMBER }} stop requested"
           else
             echo "No Jenkins build number available, nothing to cancel"

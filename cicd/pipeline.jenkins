@@ -21,6 +21,7 @@ def description = params.get("PORT_DESCRIPTION")
 def build_line = params.get("BUILD_LINE")  // DEV or STABLE
 def node_label = params.get("NODE_LABEL")  
 def publish_python_wheel = params.PUBLISH_PYTHON_WHEEL != null ? params.PUBLISH_PYTHON_WHEEL : false
+def run_tests = params.RUN_TESTS != null ? params.RUN_TESTS : false
 
 RunWrapper buildResult;
 RunWrapper promoteResult;
@@ -36,7 +37,7 @@ node('linux')
                    booleanParam(name: 'FORCE_CLANG', value: params.FORCE_CLANG != null ? params.FORCE_CLANG : false),
                    booleanParam(name: 'GENERATE_PAX_RPM', value: true),
                    booleanParam(name: 'PUBLISH_PYTHON_WHEEL', value: publish_python_wheel),
-                   booleanParam(name: 'SKIP_TEST', value: params.SKIP_TEST != null ? params.SKIP_TEST : false),
+                   booleanParam(name: 'RUN_TESTS', value: run_tests),
                    string(name: 'BUILD_LINE', value: "${build_line}"),
                    ]
     def result = buildResult.getResult()
