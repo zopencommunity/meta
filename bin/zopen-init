@@ -614,7 +614,7 @@ updateBootstrappedTools() {
   if $bypassSizeCheck; then
     installOptions="${installOptions} --bypass-size-checks"
   fi
-  if ${refresh}; then
+  if ${refresh} && ! ${bootstrapExplicit}; then
     ${MYDIR}/zopen-install ${installOptions} -y curl jq gpg pinentry
     toolInstall=$?
   else

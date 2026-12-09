@@ -180,8 +180,11 @@ cleanPackageCache()
       for needle in $1; do
         latest=""
         latestVer=""
-        for pax in "${cachePath}/${needle}"-*.pax.Z; do
+        for pax in "${cachePath}"/*.pax.Z; do
           [ -f "${pax}" ] || continue
+          meta="${pax}.json"
+          [ -f "${meta}" ] || continue
+          [ "$(jq -r '.product.name // empty' "${meta}" 2>/dev/null)" = "${needle}" ] || continue
           base=$(basename "${pax}")
           ver=${base#"${needle}"-}
           if [ -z "${latest}" ] || compareVersions "${ver}" "${latestVer}"; then
@@ -194,12 +197,13 @@ cleanPackageCache()
           continue
         fi
         printInfo "- Keeping latest cached version: ${latest}"
-        for f in "${cachePath}/${needle}"-*; do
-          [ -f "${f}" ] || continue
-          case "$(basename "${f}")" in
-            "${latest}"|"${latest}.json") ;;
-            *) rm -f "${f}" ;;
-          esac
+        for pax in "${cachePath}"/*.pax.Z; do
+          [ -f "${pax}" ] || continue
+          meta="${pax}.json"
+          [ -f "${meta}" ] || continue
+          [ "$(jq -r '.product.name // empty' "${meta}" 2>/dev/null)" = "${needle}" ] || continue
+          [ "$(basename "${pax}")" = "${latest}" ] && continue
+          rm -f "${pax}" "${meta}"
         done
         syslog "${ZOPEN_LOG_PATH}/audit.log" "${LOG_A}" "${CAT_FILE}" "CLEAN" "cleanPackageCache" "Older cached versions of '${needle}' in ${cachePath} cleaned."
       done
@@ -232,8 +236,14 @@ cleanPackageCache()
     printInfo "- Cache at '${cachePath}' cleaned"
   else
     for needle in $1; do
-      printVerbose "Cleaning ${cachePath} entries for '${needle}"
-      zosfind "${cachePath}" -name "${needle}-*" -exec rm {} \;
+      printVerbose "Cleaning ${cachePath} entries for '${needle}'"
+      for pax in "${cachePath}"/*.pax.Z; do
+        [ -f "${pax}" ] || continue
+        meta="${pax}.json"
+        [ -f "${meta}" ] || continue
+        [ "$(jq -r '.product.name // empty' "${meta}" 2>/dev/null)" = "${needle}" ] || continue
+        rm -f "${pax}" "${meta}"
+      done
       syslog "${ZOPEN_LOG_PATH}/audit.log" "${LOG_A}" "${CAT_FILE}" "CLEAN" "cleanPackageCache" "Cache for '${needle}' in ${cachePath} cleaned."
       printVerbose "- Cleaned cached files for '${needle}' in cache at '${cachePath}'."
     done
