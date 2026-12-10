@@ -510,6 +510,9 @@ def main() -> int:
         declarations: list[tuple[str, int, str]] = []
         if file_path:
             file_content = fetch_raw_file(owner, repo_name, file_path, [commit_sha, ref], token)
+            if file_content is None and file_path.startswith(f"{repo_name}/"):
+                # The scan workflow clones the port repo into ./<repo>/, so alert paths carry that prefix.
+                file_content = fetch_raw_file(owner, repo_name, file_path[len(repo_name) + 1:], [commit_sha, ref], token)
             if file_content:
                 code_snippet = extract_code_snippet(file_content, start_line, end_line)
                 declarations = find_declarations(file_content, start_line, end_line)

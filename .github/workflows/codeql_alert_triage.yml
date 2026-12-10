@@ -141,16 +141,29 @@ jobs:
 
           cat /tmp/codeql/triage_report.md >> $GITHUB_STEP_SUMMARY
 
+      # With a pr_number the summary goes on that PR in the target repo (the app token needs
+      # pull-requests: write there). Otherwise it goes on target_issue in this repository.
       - name: Post Comment to Target Issue
         if: always() && steps.ai_triage.outcome == 'success' && github.event_name != 'schedule'
         uses: actions/github-script@v7
         env:
           TARGET_ISSUE: ${{ steps.gather.outputs.target_issue }}
+          PR_INPUT: ${{ inputs.pr_number }}
         with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
+          github-token: ${{ inputs.pr_number && (steps.app-token.outputs.token || secrets.GITHUB_TOKEN) || secrets.GITHUB_TOKEN }}
           script: |
             const fs = require('fs');
-            const issueNumber = parseInt(process.env.TARGET_ISSUE, 10);
+            let { owner, repo } = context.repo;
+            let issueNumber = parseInt(process.env.TARGET_ISSUE, 10);
+            const prNumber = parseInt(process.env.PR_INPUT, 10);
+            if (Number.isInteger(prNumber) && prNumber > 0 && fs.existsSync('/tmp/codeql/alerts.json')) {
+              const data = JSON.parse(fs.readFileSync('/tmp/codeql/alerts.json', 'utf8'));
+              if (data.owner && data.repo) {
+                owner = data.owner;
+                repo = data.repo;
+                issueNumber = prNumber;
+              }
+            }
             if (!Number.isInteger(issueNumber) || issueNumber <= 0) {
               core.setFailed('No valid PR/issue number to comment on.');
             } else {
@@ -162,8 +175,8 @@ jobs:
                 body = truncatedHeader + body.substring(0, MAX_LEN - 1000) + '\n\n... *(truncated - view link above for full details)*';
               }
               await github.rest.issues.createComment({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
+                owner,
+                repo,
                 issue_number: issueNumber,
                 body: body
               });
