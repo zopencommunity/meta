@@ -25,7 +25,7 @@ This directory contains the Jenkins Pipeline scripts (Groovy) used to orchestrat
 ### 2. Port Build Pipeline (`build.groovy`)
 * **Purpose**: Compiles, builds, and runs test suites for the target port project on the z/OS host machine.
 * **Flow**:
-  1. **Build Project**: Clones the port repository and runs `zopen-build` to compile the port.
+  1. **Build Project**: Clones the port repository and runs `zopen-build` against a private zopen environment created with `zopen init --no-bootstrap` inside the Jenkins workspace, so the port, dependencies, and bootstrap tools are removed with the workspace instead of being left in the node's shared zopen tree.
   2. **Artifact Packaging**: Generates `.pax.Z` and `.rpm` files and, for Python ports, stages preserved wheels under `wheels/`.
   3. **Archive**: Archives build artifacts (metadata, packages, logs) inside Jenkins.
 * **Key Parameters**:
@@ -47,6 +47,18 @@ This directory contains the Jenkins Pipeline scripts (Groovy) used to orchestrat
   * `BUILD_SELECTOR`: The build number (e.g. `63`) to copy from.
   * `PORT_GITHUB_REPO`: GitHub repository URL of the port.
   * `BUILD_LINE`: Target release line (e.g. `stable` or `dev`).
+
+---
+
+## Cache cleanup job (`cleanup_cache.groovy`)
+
+`cleanup_cache.groovy` is a scheduled Jenkins Pipeline job that cleans the zopen package cache on each z/OS node.
+
+- Runs weekly by default: Sunday around 02:00 (`H 2 * * 0`).
+- Takes `CLEANUP_NODES` (comma-separated node labels) and `CACHE_MAX_AGE_DAYS` (default `30`).
+- Runs `zopen clean -c --keep-latest --all --older-than <days>` and `zopen clean -m` on each node.
+- Each node has its own local cache, so it runs in parallel across the configured nodes.
+- Schedule it during a quiet window to avoid deleting cache entries while a build is using them.
 
 ---
 

@@ -276,14 +276,13 @@ create_datafile() {
       printError "Specified zopen environment '${zopen_rootfs}' does not appear to be valid"
 
   datafile=$(mktempfile "pie" ".data")
-  zopen_env_size=$(zosdu -kts "${zopen_rootfs}" 2>/dev/null | awk '{print $1}')
   # Get explicit directories to include
   for dir in "${zopen_rootfs}"/usr/local/zopen/*; do
     # Get space usage of the directory (in format "size   dir")
     size=$(add_dir_size "${dir}")
     total_size=$((total_size + size))
   done
-  size=$(add_dir_size "${zopen_rootfs}/var/cache/zopen")
+  size=$(add_dir_size "$(getCachePath "${zopen_rootfs}")")
   total_size=$((total_size + size))
   size=$(add_dir_size "${zopen_rootfs}/var/lib/zopen")
   total_size=$((total_size + size))
@@ -291,7 +290,7 @@ create_datafile() {
     # Sort by size (descending)
   sort -nr -t"|" -k1 "${datafile}" > "${datafile}.sorted"
   mv "${datafile}.sorted" "${datafile}"
-  printf "%s\n%s\n%s" "${datafile}" "${total_size}" "${zopen_env_size}"
+  printf "%s\n%s" "${datafile}" "${total_size}"
 }
 
 # Main code start here

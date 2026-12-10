@@ -1,6 +1,6 @@
 // RPM Build Job
 // Runs zopen-rpmbuild against a spec file from a given GitHub project repo.
-// meta.git is shallow cloned (depth=1) by Jenkins SCM config.
+// meta.git is shallow cloned (depth=1) by the SCM configuration.
 // This job must run on the z/OS zot system.
 //
 // Inputs:
@@ -14,9 +14,9 @@
 //   BUILD_BINARY          : Boolean - build binary RPM only, skip source RPM (default: true)
 //   SIGN_RPM              : Boolean - GPG-sign generated RPMs after build (default: true)
 //   BUILDROOT             : RPM build root directory (default: ~/rpmbuild)
-//   NODE_LABEL            : Label of the Jenkins node to run on (default: zos)
-//   GPG_KEY_CREDENTIAL    : Jenkins credential ID for GPG secret key file (default: ZOPEN_GPG_SECRET_KEY_FILE)
-//   GPG_PASS_CREDENTIAL   : Jenkins credential ID for GPG passphrase file (default: ZOPEN_GPG_SECRET_KEY_PASSPHRASE_FILE)
+//   NODE_LABEL            : Label of the node to run on (default: zos)
+//   GPG_KEY_CREDENTIAL    : Credential ID for GPG secret key file (default: ZOPEN_GPG_SECRET_KEY_FILE)
+//   GPG_PASS_CREDENTIAL   : Credential ID for GPG passphrase file (default: ZOPEN_GPG_SECRET_KEY_PASSPHRASE_FILE)
 
 def node_label     = params.NODE_LABEL           ?: "zos"
 def project_repo   = params.PROJECT_GITHUB_REPO  ?: ""
@@ -76,13 +76,14 @@ node(node_label) {
         "CMD_OPTIONS=${cmdOptions}"
       ]) {
         sh '''bash -e -s << \'BASH\'
+          export _BPXK_AUTOCVT=ON
           set +e
           . /jenkins/.env
           set -e
+
           export PATH="${WORKSPACE}/bin:$PATH"
           export NO_COLOR=1
           export ZOPEN_IS_BOT=1
-          export GIT_UTF8_CCSID=819
           export TMPDIR="${WORKSPACE}/tmp"
           export GPG_TTY="/dev/null"
           mkdir -p "$TMPDIR"
