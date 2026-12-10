@@ -3,6 +3,7 @@ name: "CodeQL"
 permissions:
   actions: read
   contents: read
+  pull-requests: write
   security-events: write
 
 on:
@@ -21,6 +22,7 @@ jobs:
     permissions:
       actions: read
       contents: read
+      pull-requests: write
       security-events: write
     with:
       languages: "c-cpp"

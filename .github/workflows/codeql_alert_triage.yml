@@ -1,6 +1,11 @@
 name: "CodeQL Alert Triage & Remediation"
 
 on:
+  schedule:
+    # Monthly full-repository triage of the port repos below (3rd of the month, 03:00 UTC).
+    # CodeQL itself rescans weekly, so these results are at most a week old. Reports go to
+    # each job's summary; nothing is posted to a PR or issue.
+    - cron: '0 3 3 * *'
   workflow_dispatch:
     inputs:
       repo:
@@ -12,11 +17,15 @@ on:
         required: false
         type: string
         default: ''
-      target_issue:
-        description: 'Issue/PR number to post report to (optional)'
+      pr_number:
+        description: 'PR number in the target repo to triage (optional). Triages alerts on that PR and labels them new vs pre-existing. Leave empty for a full-repository run.'
         required: false
         type: string
         default: ''
+      target_issue:
+        description: 'PR (or issue) number in this repository to post the triage summary to'
+        required: true
+        type: string
   issue_comment:
     types: [created]
 
@@ -30,6 +39,7 @@ jobs:
   triage:
     if: |
       github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'schedule' && github.repository_owner == 'zopencommunity') ||
       (
         github.event_name == 'issue_comment' &&
         contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association) &&
@@ -39,6 +49,14 @@ jobs:
         )
       )
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Scheduled runs triage each port repo; manual and slash-command runs use one empty entry
+        # and take the repo from their inputs.
+        repo: ${{ fromJSON(github.event_name == 'schedule' && '["gitport","makeport","curlport","gpgport","pinentryport","perlport","lessport","ncursesport","rpmport","dnf5port","vimport","autoconfport"]' || '[""]') }}
+    env:
+      HAS_CODEQL_APP: ${{ secrets.CODEQL_APP_ID != '' && secrets.CODEQL_APP_PRIVATE_KEY != '' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -50,8 +68,12 @@ jobs:
         with:
           node-version: 24
 
+      # The app token is only available where CODEQL_APP_ID / CODEQL_APP_PRIVATE_KEY are configured
+      # (zopencommunity/meta). On forks it is skipped and the workflow falls back to github.token,
+      # which can read code-scanning alerts for the fork itself.
       - name: Generate GitHub App Token
         id: app-token
+        if: env.HAS_CODEQL_APP == 'true'
         uses: actions/create-github-app-token@v2
         with:
           app-id: ${{ secrets.CODEQL_APP_ID }}
@@ -64,9 +86,11 @@ jobs:
       - name: Gather CodeQL Alert Facts
         id: gather
         env:
-          GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
-          REPO_INPUT: ${{ inputs.repo }}
+          GITHUB_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
+          CODEQL_TRIAGE_ORG: ${{ github.repository_owner }}
+          REPO_INPUT: ${{ matrix.repo || inputs.repo }}
           ALERT_INPUT: ${{ inputs.alert_number }}
+          PR_INPUT: ${{ inputs.pr_number }}
           TARGET_ISSUE_INPUT: ${{ inputs.target_issue }}
           COMMENT_BODY: ${{ github.event.comment.body }}
           ISSUE_NUMBER: ${{ github.event.issue.number }}
@@ -98,64 +122,61 @@ jobs:
           python3 tools/codeql_alert_triage.py \
             --repo "${TARGET_REPO}" \
             ${ALERT_NO:+--alert-number "$ALERT_NO"} \
+            ${PR_INPUT:+--pr "$PR_INPUT"} \
             ${TARGET_ISSUE:+--issue "$TARGET_ISSUE"} \
-            --output /tmp/codeql/triage_facts.md
-          
-          cat /tmp/codeql/triage_facts.md >> $GITHUB_STEP_SUMMARY
+            --output /tmp/codeql/triage_facts.md \
+            --json-output /tmp/codeql/alerts.json
 
-      - name: Run AI Security Triage
+      - name: Run AI Triage
         id: ai_triage
         env:
           COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_TOKEN }}
-          TARGET_REPO: ${{ steps.gather.outputs.target_repo }}
         run: |
-          cat << 'EOF' > /tmp/codeql/prompt.md
-          You are a senior security engineer and C/C++/Python systems programmer for the zopen community (porting open source tools to z/OS UNIX).
-          
-          Analyze the CodeQL alerts and code snippets in the input:
-          1. Determine if each alert is a [FALSE POSITIVE] or [TRUE POSITIVE - ACTION REQUIRED].
-          2. Check z/OS specifics (EBCDIC/ASCII encodings, Enhanced ASCII runtime, 64-bit addressing, #ifdef __MVS__).
-          3. For True Positives, generate a copy-pasteable unified diff patch or C/C++ fix.
-          4. For False Positives, provide clear technical rationale why it is safe.
-          5. Start with a summary table (Alert #, Rule ID, Severity, Verdict), then provide detailed analysis per alert.
-          EOF
-          
-          AI_SUCCESS=false
-          if [ -n "$COPILOT_GITHUB_TOKEN" ] && command -v copilot >/dev/null 2>&1; then
-            echo "Running Copilot AI triage..."
-            if {
-              cat /tmp/codeql/prompt.md
-              echo ""
-              echo "### Input Facts and Code Snippets:"
-              cat /tmp/codeql/triage_facts.md
-            } | copilot -s --no-color --available-tools > /tmp/codeql/ai_output.md 2>/tmp/codeql/copilot_err.log; then
-              if [ -s /tmp/codeql/ai_output.md ]; then
-                cp /tmp/codeql/ai_output.md /tmp/codeql/triage_report.md
-                AI_SUCCESS=true
-              fi
-            else
-              echo "::warning::Copilot CLI exited with failure; falling back to facts report."
-            fi
-          fi
-          
-          if [ "$AI_SUCCESS" != "true" ]; then
-            echo "## CodeQL Alert Triage Facts" > /tmp/codeql/triage_report.md
-            cat /tmp/codeql/triage_facts.md >> /tmp/codeql/triage_report.md
-          fi
-          
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "## AI Triage Report" >> $GITHUB_STEP_SUMMARY
+          # Builds a table-only report (no source code). If Copilot is unavailable the script
+          # marks every alert "needs review" instead of failing.
+          python3 tools/codeql_alert_actions.py \
+            --facts /tmp/codeql/triage_facts.md \
+            --alerts-json /tmp/codeql/alerts.json \
+            --report /tmp/codeql/triage_report.md
+
           cat /tmp/codeql/triage_report.md >> $GITHUB_STEP_SUMMARY
 
+      # With a pr_number the summary goes on that PR in the target repo (the app token needs
+      # pull-requests: write there). Otherwise it goes on target_issue in this repository.
       - name: Post Comment to Target Issue
-        if: steps.gather.outputs.target_issue != ''
+        if: always() && steps.ai_triage.outcome == 'success' && github.event_name != 'schedule'
         uses: actions/github-script@v7
+        env:
+          TARGET_ISSUE: ${{ steps.gather.outputs.target_issue }}
+          PR_INPUT: ${{ inputs.pr_number }}
         with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
+          github-token: ${{ inputs.pr_number && (steps.app-token.outputs.token || secrets.GITHUB_TOKEN) || secrets.GITHUB_TOKEN }}
           script: |
             const fs = require('fs');
-            const issueNumber = parseInt('${{ steps.gather.outputs.target_issue }}');
-            if (issueNumber && !isNaN(issueNumber)) {
+            let { owner, repo } = context.repo;
+            let issueNumber = parseInt(process.env.TARGET_ISSUE, 10);
+            const prNumber = parseInt(process.env.PR_INPUT, 10);
+            let unresolved = false;
+            if (Number.isInteger(prNumber) && prNumber > 0) {
+              // A PR was requested: post there or fail, never fall back to another issue.
+              let data = null;
+              if (fs.existsSync('/tmp/codeql/alerts.json')) {
+                data = JSON.parse(fs.readFileSync('/tmp/codeql/alerts.json', 'utf8'));
+              }
+              if (data && data.owner && data.repo) {
+                owner = data.owner;
+                repo = data.repo;
+                issueNumber = prNumber;
+              } else {
+                unresolved = true;
+                core.setFailed(`Could not resolve the target repository for PR #${prNumber}: no alert data was produced (see the triage facts for the fetch error).`);
+              }
+            }
+            if (unresolved) {
+              // already failed above
+            } else if (!Number.isInteger(issueNumber) || issueNumber <= 0) {
+              core.setFailed('No valid PR/issue number to comment on.');
+            } else {
               let body = fs.readFileSync('/tmp/codeql/triage_report.md', 'utf8');
               const MAX_LEN = 65000;
               if (body.length > MAX_LEN) {
@@ -164,8 +185,8 @@ jobs:
                 body = truncatedHeader + body.substring(0, MAX_LEN - 1000) + '\n\n... *(truncated - view link above for full details)*';
               }
               await github.rest.issues.createComment({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
+                owner,
+                repo,
                 issue_number: issueNumber,
                 body: body
               });

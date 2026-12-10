@@ -29,6 +29,16 @@ on:
         default: 'none'
   workflow_call:
     inputs:
+      tools_repo:
+        description: 'Repository that holds the triage scripts (tools/).'
+        required: false
+        type: string
+        default: "zopencommunity/meta"
+      tools_ref:
+        description: 'Ref of the triage scripts repository.'
+        required: false
+        type: string
+        default: "main"
       repo:
         required: false
         type: string
@@ -137,6 +147,10 @@ jobs:
           else
             git clone https://github.com/${TARGET_REPO}.git
             echo "Tool repository cloned: $TOOL_NAME"
+            # On a pull request, build and scan the PR's code, not the default branch.
+            if [ "${{ github.event_name }}" = "pull_request" ]; then
+              git -C "$TOOL_NAME" checkout --detach "${{ steps.repo-info.outputs.ref }}"
+            fi
           fi
 
       - name: Build with zopen
@@ -257,3 +271,100 @@ jobs:
             echo "---"
             echo "*Job summary generated at run-time*"
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # Triage the alerts this pull request introduces and comment on the PR (one comment, updated in place).
+  # Same-repo PRs only: fork PRs get a read-only token and no secrets, so a maintainer can run
+  # "/codeql <repo>" on them instead. The triage scripts come from tools_repo@tools_ref, never from the
+  # PR checkout, and the job only reads alerts and source through the API.
+  triage:
+    name: Triage new alerts
+    needs: analyze
+    if: ${{ !cancelled() && needs.analyze.result == 'success' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' }}
+    runs-on: ubuntu-latest
+    # A newer push to the same PR supersedes an older triage run.
+    concurrency:
+      group: codeql-triage-${{ github.repository }}-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    permissions:
+      contents: read
+      security-events: read
+      pull-requests: write
+
+    steps:
+      - name: Checkout triage scripts
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.tools_repo || github.repository }}
+          ref: ${{ inputs.tools_ref || github.event.repository.default_branch }}
+          path: triage-tools
+          sparse-checkout: tools
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install Copilot CLI
+        run: npm install -g @github/copilot@1.0.102
+
+      - name: Gather facts for the new alerts
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          CODEQL_TRIAGE_ORG: ${{ github.repository_owner }}
+          TARGET_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          mkdir -p /tmp/codeql
+          python3 triage-tools/tools/codeql_alert_triage.py \
+            --repo "$TARGET_REPO" \
+            --pr "$PR_NUMBER" \
+            --issue "$PR_NUMBER" \
+            --output /tmp/codeql/triage_facts.md \
+            --json-output /tmp/codeql/alerts.json
+
+      - name: Classify the alerts
+        env:
+          COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_TOKEN }}
+        run: |
+          # If Copilot is unavailable the script marks every alert "needs review" instead of failing.
+          python3 triage-tools/tools/codeql_alert_actions.py \
+            --facts /tmp/codeql/triage_facts.md \
+            --alerts-json /tmp/codeql/alerts.json \
+            --report /tmp/codeql/triage_report.md
+          cat /tmp/codeql/triage_report.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Comment on the pull request
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const marker = '<!-- codeql-alert-triage -->';
+            const { owner, repo } = context.repo;
+            const issue_number = context.payload.pull_request.number;
+
+            let body = fs.readFileSync('/tmp/codeql/triage_report.md', 'utf8');
+            const MAX_LEN = 60000;
+            if (body.length > MAX_LEN) {
+              const runUrl = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`;
+              body = body.substring(0, MAX_LEN) + `\n\n... *(truncated, [full report](${runUrl}))*`;
+            }
+
+            // One comment per PR, updated on every push. A PR with no new alerts and no earlier
+            // comment gets none, to keep quiet PRs quiet.
+            const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number, per_page: 100 });
+            const existing = comments.find(c => c.user && c.user.login === 'github-actions[bot]' && c.body.includes(marker));
+            // Decide "nothing new" from the alert data, not the rendered text, which can contain
+            // repository paths and model-written rationale.
+            let nothingNew = false;
+            if (fs.existsSync('/tmp/codeql/alerts.json')) {
+              const data = JSON.parse(fs.readFileSync('/tmp/codeql/alerts.json', 'utf8'));
+              nothingNew = Array.isArray(data.alerts) && data.alerts.length === 0;
+            }
+            if (existing) {
+              await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body: `${marker}\n${body}` });
+            } else if (!nothingNew) {
+              await github.rest.issues.createComment({ owner, repo, issue_number, body: `${marker}\n${body}` });
+            }
