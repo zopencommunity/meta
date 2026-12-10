@@ -71,7 +71,7 @@ JSON_FILES_URL="https://github.com/zopencommunity/meta/releases/download/api-cac
 
 downloadJsonCaches()
 {
-  cachedir="${ZOPEN_ROOTFS}/var/cache/zopen"
+  cachedir=$(getCachePath)
   [ ! -e "${cachedir}" ] && mkdir -p "${cachedir}"
   JSON_FILES_CACHE="${cachedir}/zopen_files.json"
 

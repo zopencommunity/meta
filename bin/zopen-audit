@@ -89,7 +89,7 @@ LATEST_RELEASES_URL="https://github.com/zopencommunity/meta/releases/download/ap
 
 downloadJsonCaches()
 {
-  cachedir="${ZOPEN_ROOTFS}/var/cache/zopen"
+  cachedir=$(getCachePath)
   [ ! -e "${cachedir}" ] && mkdir -p "${cachedir}"
   JSON_CVE_CACHE="${cachedir}/zopen_vulnerability.json"
 
