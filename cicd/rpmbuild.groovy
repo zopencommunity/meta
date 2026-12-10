@@ -76,6 +76,11 @@ node(node_label) {
         "CMD_OPTIONS=${cmdOptions}"
       ]) {
         sh '''bash -e -s << \'BASH\'
+          export _BPXK_AUTOCVT=ON
+          set +e
+          . /jenkins/.env
+          set -e
+
           export PATH="${WORKSPACE}/bin:$PATH"
           export NO_COLOR=1
           export ZOPEN_IS_BOT=1
