@@ -207,7 +207,11 @@ def parse_slash_command_args(comment_body: str) -> tuple[str | None, int | None]
 
 def fetch_alerts(owner: str, repo: str, token: str, ref: str | None = None,
                  limit: int = MAX_FETCH) -> tuple[list[dict], str | None]:
-    """Fetch open code-scanning alerts, following pagination. ref=None means the default branch."""
+    """Fetch open code-scanning alerts, following pagination. ref=None means the default branch.
+
+    Returns an error string alongside the alerts when the list may be incomplete, including when the
+    limit is reached while more pages may exist.
+    """
     alerts: list[dict] = []
     page = 1
     while len(alerts) < limit:
@@ -221,19 +225,9 @@ def fetch_alerts(owner: str, repo: str, token: str, ref: str | None = None,
             return alerts, "unexpected response from the code-scanning alerts API"
         alerts.extend(res)
         if len(res) < PAGE_SIZE:
-            break
+            return alerts, None
         page += 1
-    return alerts[:limit], None
-
-
-def alert_key(alert: dict) -> tuple[str, str, str]:
-    """Identity used to match a PR alert with the same alert on the default branch.
-
-    Line numbers shift between branches, so rule + file + message text is used instead.
-    """
-    inst = alert.get("most_recent_instance", {})
-    message = " ".join(inst.get("message", {}).get("text", "").split())
-    return alert.get("rule", {}).get("id", ""), inst.get("location", {}).get("path", ""), message
+    return alerts[:limit], f"reached the {limit}-alert fetch limit"
 
 
 def alert_severity(alert: dict) -> str:
@@ -404,12 +398,15 @@ def main() -> int:
             if pr_mode:
                 base_alerts, base_err = fetch_alerts(owner, repo_name, token)
                 if base_err:
-                    notes.append("Could not fetch default-branch alerts, so new vs pre-existing could not be "
-                                 "determined; all alerts on this PR are shown.")
+                    notes.append(f"Could not fetch all default-branch alerts ({base_err}), so new vs pre-existing "
+                                 "could not be determined; all alerts on this PR are shown.")
                 else:
-                    known = {alert_key(a) for a in base_alerts}
+                    # Alert numbers are repository-scoped: an alert that already exists on the default
+                    # branch keeps its number on the PR ref, so a new occurrence of the same rule in the
+                    # same file still gets its own number and is reported as new.
+                    known = {a.get("number") for a in base_alerts}
                     for a in alerts_data:
-                        a["_origin"] = "pre-existing" if alert_key(a) in known else "new"
+                        a["_origin"] = "pre-existing" if a.get("number") in known else "new"
                     # A PR only reports what it introduces. Pre-existing alerts are counted, not triaged,
                     # so they do not use up the --max-alerts budget or the model's attention.
                     pre_existing = sum(1 for a in alerts_data if a["_origin"] == "pre-existing")

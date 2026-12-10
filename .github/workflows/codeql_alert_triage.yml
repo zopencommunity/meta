@@ -156,15 +156,25 @@ jobs:
             let { owner, repo } = context.repo;
             let issueNumber = parseInt(process.env.TARGET_ISSUE, 10);
             const prNumber = parseInt(process.env.PR_INPUT, 10);
-            if (Number.isInteger(prNumber) && prNumber > 0 && fs.existsSync('/tmp/codeql/alerts.json')) {
-              const data = JSON.parse(fs.readFileSync('/tmp/codeql/alerts.json', 'utf8'));
-              if (data.owner && data.repo) {
+            let unresolved = false;
+            if (Number.isInteger(prNumber) && prNumber > 0) {
+              // A PR was requested: post there or fail, never fall back to another issue.
+              let data = null;
+              if (fs.existsSync('/tmp/codeql/alerts.json')) {
+                data = JSON.parse(fs.readFileSync('/tmp/codeql/alerts.json', 'utf8'));
+              }
+              if (data && data.owner && data.repo) {
                 owner = data.owner;
                 repo = data.repo;
                 issueNumber = prNumber;
+              } else {
+                unresolved = true;
+                core.setFailed(`Could not resolve the target repository for PR #${prNumber}: no alert data was produced (see the triage facts for the fetch error).`);
               }
             }
-            if (!Number.isInteger(issueNumber) || issueNumber <= 0) {
+            if (unresolved) {
+              // already failed above
+            } else if (!Number.isInteger(issueNumber) || issueNumber <= 0) {
               core.setFailed('No valid PR/issue number to comment on.');
             } else {
               let body = fs.readFileSync('/tmp/codeql/triage_report.md', 'utf8');

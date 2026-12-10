@@ -356,7 +356,13 @@ jobs:
             // comment gets none, to keep quiet PRs quiet.
             const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number, per_page: 100 });
             const existing = comments.find(c => c.user && c.user.login === 'github-actions[bot]' && c.body.includes(marker));
-            const nothingNew = body.includes('No new CodeQL alerts in this PR');
+            // Decide "nothing new" from the alert data, not the rendered text, which can contain
+            // repository paths and model-written rationale.
+            let nothingNew = false;
+            if (fs.existsSync('/tmp/codeql/alerts.json')) {
+              const data = JSON.parse(fs.readFileSync('/tmp/codeql/alerts.json', 'utf8'));
+              nothingNew = Array.isArray(data.alerts) && data.alerts.length === 0;
+            }
             if (existing) {
               await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body: `${marker}\n${body}` });
             } else if (!nothingNew) {

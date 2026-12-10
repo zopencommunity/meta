@@ -94,15 +94,17 @@ def validate_verdicts(raw: dict, alerts: list[dict]) -> dict[int, dict]:
     """Keep only well-formed verdicts for alerts we actually fetched. Anything else becomes needs_review."""
     known = {a["number"]: a for a in alerts}
     out: dict[int, dict] = {}
-    for item in raw.get("alerts", []) if isinstance(raw, dict) else []:
+    items = raw.get("alerts") if isinstance(raw, dict) else None
+    for item in items if isinstance(items, list) else []:
         num = item.get("number") if isinstance(item, dict) else None
-        if num not in known or num in out:
+        # bool is an int subclass; reject it so `true` is not read as alert 1.
+        if not isinstance(num, int) or isinstance(num, bool) or num not in known or num in out:
             continue
         verdict = item.get("verdict")
         confidence = item.get("confidence")
         out[num] = {
-            "verdict": verdict if verdict in VERDICTS else "needs_review",
-            "confidence": confidence if confidence in CONFIDENCE else "low",
+            "verdict": verdict if isinstance(verdict, str) and verdict in VERDICTS else "needs_review",
+            "confidence": confidence if isinstance(confidence, str) and confidence in CONFIDENCE else "low",
             "rationale": clean_text(item.get("rationale"), 600),
             "fix": "",
         }
