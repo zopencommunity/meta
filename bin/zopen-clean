@@ -39,6 +39,7 @@ Options:
   -h, --help, -?    display this help and exit.
   -m, --metadata    cleans and refreshes the metadata for zopen.
   --keep-latest     with -c, keep only the latest cached version of PACKAGE.
+                    Combine with --all to apply to every cached package.
   --older-than DAYS cleans cached packages older than DAYS.
   -u, --unused [PACKAGE ...]
                     remove versions of PACKAGEs that are available as
@@ -53,6 +54,8 @@ Examples:
                     clear cached packages older than 30 days
   zopen clean -c --keep-latest PACKAGE
                     remove older cached versions of PACKAGE
+  zopen clean -c --keep-latest --all --older-than 30
+                    remove older versions and entries older than 30 days
   zopen clean -d    analyse the zopen file system and remove dangling symlinks
   zopen clean -u [PACKAGE]
                     remove unused versions for PACKAGE
@@ -191,9 +194,22 @@ cleanPackageCache()
   applied=false
 
   if ${keepLatest}; then
-    [ -z "$1" ] && printError "--keep-latest requires a package name"
+    if [ -z "$1" ] && ! ${all}; then
+      printError "--keep-latest requires a package name or --all"
+    fi
     if [ -d "${cachePath}" ]; then
-      for needle in $1; do
+      if ${all} && [ -z "$1" ]; then
+        needles=$(for pax in "${cachePath}"/*.pax.Z; do
+          [ -f "${pax}" ] || continue
+          meta="${pax}.json"
+          [ -f "${meta}" ] || continue
+          jq -r '.product.name // empty' "${meta}" 2>/dev/null
+        done | sort -u)
+      else
+        needles="$1"
+      fi
+      [ -z "${needles}" ] && printInfo "- No cached package metadata found"
+      for needle in ${needles}; do
         latest=""
         latestVer=""
         for pax in "${cachePath}"/*.pax.Z; do
@@ -215,6 +231,7 @@ cleanPackageCache()
           [ -f "${pax}" ] || continue
           cachePaxMatchesPackage "${pax}" "${needle}" || continue
           [ "$(basename "${pax}")" = "${latest}" ] && continue
+          meta="${pax}.json"
           rm -f "${pax}" "${meta}"
         done
         syslog "${ZOPEN_LOG_PATH}/audit.log" "${LOG_A}" "${CAT_FILE}" "CLEAN" "cleanPackageCache" "Older cached versions of '${needle}' in ${cachePath} cleaned."
@@ -252,6 +269,7 @@ cleanPackageCache()
       for pax in "${cachePath}"/*.pax.Z; do
         [ -f "${pax}" ] || continue
         cachePaxMatchesPackage "${pax}" "${needle}" || continue
+        meta="${pax}.json"
         rm -f "${pax}" "${meta}"
       done
       syslog "${ZOPEN_LOG_PATH}/audit.log" "${LOG_A}" "${CAT_FILE}" "CLEAN" "cleanPackageCache" "Cache for '${needle}' in ${cachePath} cleaned."

@@ -50,6 +50,18 @@ This directory contains the Jenkins Pipeline scripts (Groovy) used to orchestrat
 
 ---
 
+## Cache cleanup job (`cleanup_cache.groovy`)
+
+`cleanup_cache.groovy` is a scheduled Jenkins Pipeline job that cleans the zopen package cache on each z/OS node.
+
+- Runs weekly by default: Sunday around 02:00 (`H 2 * * 0`).
+- Takes `CLEANUP_NODES` (comma-separated node labels) and `CACHE_MAX_AGE_DAYS` (default `30`).
+- Runs `zopen clean -c --keep-latest --all --older-than <days>` and `zopen clean -m` on each node.
+- Each node has its own local cache, so it runs in parallel across the configured nodes.
+- Schedule it during a quiet window to avoid deleting cache entries while a build is using them.
+
+---
+
 ## Website catalog updates
 
 The Jenkins `Port-Update-Release` job runs `cicd/on_release.sh`, which generates
