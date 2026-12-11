@@ -7,7 +7,7 @@
 //   CLEANUP_NODES       Comma-separated Jenkins node labels
 //   CACHE_MAX_AGE_DAYS  Retain cached packages newer than this many days
 
-def cleanupNodes = params.CLEANUP_NODES ?: "zos_lpar31,zos_lpar32,zos_lpar33"
+def cleanupNodes = params.CLEANUP_NODES ?: "node209,node210,node139"
 def maxAgeDays = params.CACHE_MAX_AGE_DAYS ?: "30"
 
 properties([
@@ -15,7 +15,7 @@ properties([
   parameters([
     string(
       name: 'CLEANUP_NODES',
-      defaultValue: 'zos_lpar31,zos_lpar32,zos_lpar33',
+      defaultValue: 'node209,node210,node139',
       description: 'Comma-separated Jenkins node labels to clean'
     ),
     string(
@@ -51,7 +51,7 @@ cleanupNodes.tokenize(',').each { rawNode ->
             echo "ZOPEN_CACHE_PATH=\${ZOPEN_CACHE_PATH:-<zopen default>}"
             echo "Removing older cached versions and entries older than ${maxAgeDays} days"
 
-            zopen clean -c --keep-latest --all --older-than ${maxAgeDays}
+            zopen clean -c --keep-latest --all --older-than ${maxAgeDays} -v
             zopen clean -m
 
             if [ -n "\${ZOPEN_CACHE_PATH}" ]; then
