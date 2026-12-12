@@ -307,7 +307,7 @@ sanitizeEnvVar()
   value="\$1"
   delim="\$2"
   prefix="\$3"
-  echo "\${value}" | awk -v RS="\${delim}" -v DLIM="\${delim}" -v PRFX="\${prefix}" '{ if (match(\$1, PRFX)==0) {printf("%s%s",\$1,DLIM)}}'
+  echo "\${value}" | awk -v RS="\${delim}" -v DLIM="\${delim}" -v PRFX="\${prefix}" '{ if (\$1 != "" && match(\$1, PRFX)==0) {printf("%s%s",sep,\$1); sep=DLIM}}'
 }
 
 deleteDuplicateEntries()
