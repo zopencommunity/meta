@@ -105,6 +105,7 @@ removeUnusedPackageVersions()
       fi
     fi
   done < "${counterfile}"
+  rm -f "${counterfile}"
   return 0
 }
 
@@ -164,6 +165,7 @@ cleanDangling()
     rm -f "${sl}"
     counter=$((counter + 1))
   done < "${counterfile}"
+  rm -f "${counterfile}"
   ${killph} 2> /dev/null # if the timer is not running, the kill will fail
 
   syslog "${ZOPEN_LOG_PATH}/audit.log" "${LOG_A}" "${CAT_FILE}" "CLEAN" "cleanDangling" "zopen system at '${ZOPEN_ROOTFS}' scanned for dangling symlinks"
@@ -303,6 +305,7 @@ cleanMetadata()
     elif ${stats}; then
       printInfo "- Removed $countDiff metadata file$( [ "$countDiff" -eq 1 ] || echo s )"
     fi
+    rm -f "$lsBefore" "$lsAfter"
   fi
 
 }
