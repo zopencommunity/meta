@@ -1,0 +1,85 @@
+#!/bin/bash
+# zopen-rust-cross-compile
+#
+# Thin mode-aware Rust cross-compilation driver (LOP -> z/OS).
+# All mechanism lives in zopen-lop-lib (sourced below); this driver only
+# resolves the mode and dispatches.
+#
+# Mode (RUST_CROSS_MODE = mixed | pure | off | auto, default off):
+#   mixed - build Rust crate(s) on LoP into $RUST_PREBUILT (z/OS-ar archive
+#           of GOFF objects); the port's own make links it on z/OS.
+#   pure  - same remote build, plus framework-provided final link via
+#           lop_pure_link (called by the port's zopen_build_all).
+#   off   - do nothing (native build).
+#
+# Usage:
+#   zopen-rust-cross-compile [srcdir]       # run from (or cd into) srcdir
+#
+# There is NO -cc flag in zopen-build; ports opt in via their buildenv
+# (RUST_CROSS_MODE=... in buildenv + zopen_init hook). This driver can also
+# be invoked directly for testing.
+#
+# Direct z/OS -> LoP /bin/ssh only. No Mac intermediary, no Flask relay.
+
+set -u
+
+# Locate zopen-lop-lib next to this script
+ZOPEN_LOP_LIB="${ZOPEN_LOP_LIB:-$(dirname "$0")/zopen-lop-lib}"
+if [ ! -f "$ZOPEN_LOP_LIB" ]; then
+  echo "[ERROR] zopen-lop-lib not found at: $ZOPEN_LOP_LIB" >&2
+  exit 1
+fi
+# shellcheck disable=SC1090
+. "$ZOPEN_LOP_LIB"
+
+main() {
+  local srcdir="${1:-.}"
+  cd "$srcdir" || {
+    echo "[ERROR] cannot cd to $srcdir" >&2
+    exit 1
+  }
+
+  local mode
+  mode="$(lop_resolve_mode)"
+
+  case "$mode" in
+    off)
+      echo "[INFO] Rust cross-compilation off (no Cargo.toml or RUST_CROSS_MODE=off)"
+      return 0
+      ;;
+    mixed|pure)
+      echo "[INFO] RUST_CROSS_MODE=$mode"
+      ;;
+    *)
+      echo "[ERROR] unresolved mode '$mode'" >&2
+      return 1
+      ;;
+  esac
+
+  if [ ! -f Cargo.toml ]; then
+    echo "[ERROR] mode=$mode but no Cargo.toml in $(pwd)" >&2
+    return 1
+  fi
+
+  # Ports may place the prebuilt archive ahead of time; rebuild only if absent
+  if [ -n "${RUST_PREBUILT:-}" ] && [ -f "$RUST_PREBUILT" ]; then
+    echo "[INFO] Pre-built Rust library already present: $RUST_PREBUILT"
+    echo "[INFO] (delete it to force a rebuild on LoP)"
+    return 0
+  fi
+
+  if ! zopen_rust_cross_compile_on_lop; then
+    if [ "${RUST_CROSS_FAIL_FAST:-0}" = "1" ]; then
+      echo "[ERROR] Rust cross-compilation failed (RUST_CROSS_FAIL_FAST=1)" >&2
+      return 1
+    fi
+    echo "[WARN] Rust cross-compilation failed; continuing without Rust"
+    return 0
+  fi
+
+  # pure mode: the port's zopen_build_all calls lop_pure_link itself;
+  # nothing further to do here.
+  return 0
+}
+
+main "$@"
