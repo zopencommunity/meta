@@ -104,12 +104,14 @@ jobs:
           
           if [ -n "$COMMENT_BODY" ]; then
             # Use Python argument parser for reliable argument extraction
-            PARSED=$(python3 -c "import sys; from tools.codeql_alert_triage import parse_slash_command_args; r, a = parse_slash_command_args(sys.argv[1]); print(f'{r or \"\"}\t{a or \"\"}')" "$COMMENT_BODY" 2>/dev/null || true)
+            PARSED=$(python3 -c "import sys; from tools.codeql_alert_triage import parse_slash_command_args; r, a, p = parse_slash_command_args(sys.argv[1]); print(f'{r or \"\"}\t{a or \"\"}\t{p or \"\"}')" "$COMMENT_BODY" 2>/dev/null || true)
             PARSED_REPO=$(printf '%s' "$PARSED" | cut -f1)
             PARSED_ALERT=$(printf '%s' "$PARSED" | cut -f2)
+            PARSED_PR=$(printf '%s' "$PARSED" | cut -f3)
             
             [ -n "$PARSED_REPO" ] && TARGET_REPO="$PARSED_REPO"
             [ -n "$PARSED_ALERT" ] && ALERT_NO="$PARSED_ALERT"
+            [ -n "$PARSED_PR" ] && PR_INPUT="$PARSED_PR"
             TARGET_ISSUE="${ISSUE_NUMBER}"
           fi
           
@@ -118,6 +120,7 @@ jobs:
           
           echo "target_repo=${TARGET_REPO}" >> $GITHUB_OUTPUT
           echo "target_issue=${TARGET_ISSUE}" >> $GITHUB_OUTPUT
+          echo "pr_number=${PR_INPUT}" >> $GITHUB_OUTPUT
           
           python3 tools/codeql_alert_triage.py \
             --repo "${TARGET_REPO}" \
@@ -148,9 +151,9 @@ jobs:
         uses: actions/github-script@v7
         env:
           TARGET_ISSUE: ${{ steps.gather.outputs.target_issue }}
-          PR_INPUT: ${{ inputs.pr_number }}
+          PR_INPUT: ${{ steps.gather.outputs.pr_number || inputs.pr_number }}
         with:
-          github-token: ${{ inputs.pr_number && (steps.app-token.outputs.token || secrets.GITHUB_TOKEN) || secrets.GITHUB_TOKEN }}
+          github-token: ${{ steps.app-token.outputs.token || secrets.GITHUB_TOKEN }}
           script: |
             const fs = require('fs');
             let { owner, repo } = context.repo;
