@@ -468,8 +468,11 @@ EOF
   caCertDir="${ZOPEN_ROOTFS}/${ZOPEN_CA_DIR}"
   mkdir -p "${caCertDir}"
   if ${bootstrapTools}; then
-    runAndLog "${MYDIR}/zopen-update-cacert -f "${caCertDir}" "
-    [ $? -ne 0 ] && exit $?
+    runAndLog '"${MYDIR}/zopen-update-cacert" -f "${caCertDir}"' || {
+      certStatus=$?
+      printSoftError "CA certificate update failed (exit ${certStatus}); zopen initialization did not complete."
+      exit "${certStatus}"
+    }
     printInfo "- zopen bootstrapping complete"
   else
     printInfo "- Using existing CA certificate at ${ZOPEN_CA}"
