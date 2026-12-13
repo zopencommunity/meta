@@ -338,7 +338,16 @@ fi
 
 if [ -z "\${ZOPEN_QUICK_LOAD}" ]; then
   if [ -e "\${ZOPEN_ROOTFS}/etc/profiled" ]; then
-    dotenvs=\$(find "\${ZOPEN_ROOTFS}/etc/profiled" -type f -name 'dotenv' -print)
+    if ! dotenvs=\$(find "\${ZOPEN_ROOTFS}/etc/profiled" -type f -name 'dotenv' -print); then
+      # Do not load a partial list or report success when discovery failed.
+      unset dotenvs
+      if \${ZOPEN_STDERR_TO_STDOUT}; then
+        /bin/printf '%s\n' "Error: Could not list package configuration in '\${ZOPEN_ROOTFS}/etc/profiled'. Check the find error and available temporary space."
+      else
+        /bin/printf '%s\n' "Error: Could not list package configuration in '\${ZOPEN_ROOTFS}/etc/profiled'. Check the find error and available temporary space." >&2
+      fi
+      return 4
+    fi
     if \$displayText; then
       /bin/printf "Processing \$zot configuration..."
     fi
