@@ -327,7 +327,7 @@ jobs:
 
       - name: Classify the alerts
         env:
-          COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_TOKEN }}
+          COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN || secrets.COPILOT_TOKEN }}
         run: |
           # If Copilot is unavailable the script marks every alert "needs review" instead of failing.
           python3 triage-tools/tools/codeql_alert_actions.py \

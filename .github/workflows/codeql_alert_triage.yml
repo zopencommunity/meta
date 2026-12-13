@@ -133,7 +133,7 @@ jobs:
       - name: Run AI Triage
         id: ai_triage
         env:
-          COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_TOKEN }}
+          COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN || secrets.COPILOT_TOKEN }}
         run: |
           # Builds a table-only report (no source code). If Copilot is unavailable the script
           # marks every alert "needs review" instead of failing.
