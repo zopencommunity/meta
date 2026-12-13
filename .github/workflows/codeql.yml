@@ -273,13 +273,12 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   # Triage the alerts this pull request introduces and comment on the PR (one comment, updated in place).
-  # Same-repo PRs only: fork PRs get a read-only token and no secrets, so a maintainer can run
-  # "/codeql <repo>" on them instead. The triage scripts come from tools_repo@tools_ref, never from the
-  # PR checkout, and the job only reads alerts and source through the API.
+  # The triage scripts come from tools_repo@tools_ref, never from the PR checkout, and the job only
+  # reads alerts and source through the API.
   triage:
     name: Triage new alerts
     needs: analyze
-    if: ${{ !cancelled() && needs.analyze.result == 'success' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' }}
+    if: ${{ !cancelled() && needs.analyze.result == 'success' && github.event_name == 'pull_request' && github.actor != 'dependabot[bot]' }}
     runs-on: ubuntu-latest
     # A newer push to the same PR supersedes an older triage run.
     concurrency:
@@ -354,17 +353,21 @@ jobs:
 
             // One comment per PR, updated on every push. A PR with no new alerts and no earlier
             // comment gets none, to keep quiet PRs quiet.
-            const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number, per_page: 100 });
-            const existing = comments.find(c => c.user && c.user.login === 'github-actions[bot]' && c.body.includes(marker));
-            // Decide "nothing new" from the alert data, not the rendered text, which can contain
-            // repository paths and model-written rationale.
-            let nothingNew = false;
-            if (fs.existsSync('/tmp/codeql/alerts.json')) {
-              const data = JSON.parse(fs.readFileSync('/tmp/codeql/alerts.json', 'utf8'));
-              nothingNew = Array.isArray(data.alerts) && data.alerts.length === 0;
-            }
-            if (existing) {
-              await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body: `${marker}\n${body}` });
-            } else if (!nothingNew) {
-              await github.rest.issues.createComment({ owner, repo, issue_number, body: `${marker}\n${body}` });
+            try {
+              const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number, per_page: 100 });
+              const existing = comments.find(c => c.user && c.user.login === 'github-actions[bot]' && c.body.includes(marker));
+              // Decide "nothing new" from the alert data, not the rendered text, which can contain
+              // repository paths and model-written rationale.
+              let nothingNew = false;
+              if (fs.existsSync('/tmp/codeql/alerts.json')) {
+                const data = JSON.parse(fs.readFileSync('/tmp/codeql/alerts.json', 'utf8'));
+                nothingNew = Array.isArray(data.alerts) && data.alerts.length === 0;
+              }
+              if (existing) {
+                await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body: `${marker}\n${body}` });
+              } else if (!nothingNew) {
+                await github.rest.issues.createComment({ owner, repo, issue_number, body: `${marker}\n${body}` });
+              }
+            } catch (err) {
+              core.warning(`Could not post comment to PR #${issue_number} (token may lack pull-requests:write on fork PR): ${err.message}`);
             }
