@@ -9,25 +9,27 @@ on:
   workflow_dispatch:
     inputs:
       repo:
-        description: 'Repository to analyze (e.g., curlport or zopencommunity/curlport)'
+        description: 'Repository to analyze (e.g., curlport)'
         required: true
         type: string
-      alert_number:
-        description: 'Specific alert number to triage (optional, default: top open alerts)'
-        required: false
-        type: string
-        default: ''
-      pr_number:
-        description: 'PR number in the target repo to triage (optional). Triages alerts on that PR and labels them new vs pre-existing. Leave empty for a full-repository run.'
-        required: false
-        type: string
-        default: ''
+      # Temporarily hidden from the manual form to keep it short. Re-enable by uncommenting.
+      # alert_number:
+      #   description: 'Specific alert number to triage (optional, default: top open alerts)'
+      #   required: false
+      #   type: string
+      #   default: ''
+      # pr_number:
+      #   description: 'PR number in the target repo to triage (optional). Triages alerts on that PR and labels them new vs pre-existing. Leave empty for a full-repository run.'
+      #   required: false
+      #   type: string
+      #   default: ''
       target_issue:
-        description: 'PR (or issue) number in this repository to post the triage summary to'
-        required: true
+        description: 'Optional PR/issue in this repo to post the summary to (empty = job summary only)'
+        required: false
         type: string
+        default: ''
       create_fix_pr:
-        description: 'Also open a DRAFT pull request in the target repo with Copilot-proposed one-line fixes for the true-positive alerts (ignored when pr_number is set). Review before merging.'
+        description: 'Open a draft fix PR for true positives (ignored when PR number is set)'
         required: false
         type: boolean
         default: false
@@ -166,7 +168,7 @@ jobs:
       # With a pr_number the summary goes on that PR in the target repo (the app token needs
       # pull-requests: write there). Otherwise it goes on target_issue in this repository.
       - name: Post Comment to Target Issue
-        if: always() && steps.ai_triage.outcome == 'success' && github.event_name != 'schedule'
+        if: always() && steps.ai_triage.outcome == 'success' && github.event_name != 'schedule' && (steps.gather.outputs.target_issue != '' || steps.gather.outputs.pr_number != '')
         uses: actions/github-script@v7
         env:
           TARGET_ISSUE: ${{ steps.gather.outputs.target_issue }}
