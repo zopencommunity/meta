@@ -160,40 +160,45 @@ class CodeQLAlertTriageTests(unittest.TestCase):
             report = build_report("zopencommunity", "curlport", data["alerts"], verdicts, pr=5)
             self.assertIn("🟡 Changes recommended", report)
             self.assertIn("`src/tool_operate.c:10`", report)
-            self.assertIn("Use strlcpy or bounded length check", report)
-            # High-confidence fixes are one line: the rationale is left out
+            # The report is just the linked title and location: no fix text or rationale
+            self.assertNotIn("Use strlcpy", report)
             self.assertNotIn("Unbounded copy", report)
 
-    def test_report_collapses_long_fix_lists(self):
-        def alerts_and_verdicts(count: int, confidence: str):
-            alerts = [{"number": n, "path": "a.c", "start_line": n, "end_line": n, "rule_id": "r", "title": "T",
-                       "html_url": "u", "severity": "low"} for n in range(1, count + 1)]
-            raw = {"alerts": [{"number": n, "verdict": "true_positive", "confidence": confidence,
-                               "rationale": "why", "fix": "Do it."} for n in range(1, count + 1)]}
-            return alerts, validate_verdicts(raw, alerts)
+    def test_report_shows_high_and_medium_in_full_and_collapses_low(self):
+        severities = ["high", "medium", "low", "low", "note"]
+        alerts = [{"number": n, "path": "a.c", "start_line": n, "end_line": n, "rule_id": "r", "title": f"T{n}",
+                   "html_url": "u", "severity": sev, "flagged_text": "import os"}
+                  for n, sev in enumerate(severities, 1)]
+        raw = {"alerts": [{"number": n, "verdict": "true_positive", "confidence": "high", "rationale": "why",
+                           "fix": f"Fix {n}.", "suggestion": ""} for n in range(1, 6)]}
+        verdicts = validate_verdicts(raw, alerts)
+        report = build_report("zopencommunity", "meta", alerts, verdicts)
+        head, _, collapsed = report.partition("<details>")
+        self.assertIn("2 issue(s) must be fixed", head)
+        # High and medium are expanded, with the one-line fix as a diff
+        self.assertIn("[T1](u)", head)
+        self.assertIn("[T2](u)", head)
+        self.assertIn("```diff\n  - import os\n  ```", head)
+        # Low severity (low and note) is collapsed to one line each, with no fix text
+        self.assertNotIn("[T3]", head)
+        self.assertIn("3 low severity issue(s)", collapsed)
+        for n in (3, 4, 5):
+            self.assertIn(f"[T{n}](u)", collapsed)
+        self.assertNotIn("Fix ", report)
+        self.assertNotIn("```diff\n  - import os\n  ```", collapsed)
 
-        alerts, verdicts = alerts_and_verdicts(6, "high")
-        report = build_report("zopencommunity", "meta", alerts, verdicts)
-        self.assertIn("<details><summary><b>6 issue(s) to fix</b></summary>", report)
-        self.assertNotIn("Do it..", report)
-        self.assertIn("Do it.", report)  # no one-line fix: the fix sentence is shown
-        # With a one-line fix the report stays at title, link and location
-        for v in verdicts.values():
-            v["suggestion"] = "x"
-        # No flagged text to diff against: fall back to the fix sentence
-        self.assertIn("Do it.", build_report("zopencommunity", "meta", alerts, verdicts))
-        for a in alerts:
-            a["flagged_text"] = "import os"
-        report = build_report("zopencommunity", "meta", alerts, verdicts)
-        self.assertNotIn("Do it.", report)
-        self.assertIn("  ```diff\n  - import os\n  + x\n  ```", report)
+    def test_report_has_no_explanations_and_diff_needs_flagged_text(self):
+        alerts = [{"number": 1, "path": "a.c", "start_line": 1, "end_line": 1, "rule_id": "r", "title": "T",
+                   "html_url": "u", "severity": "high"}]
+        raw = {"alerts": [{"number": 1, "verdict": "true_positive", "confidence": "medium", "rationale": "why",
+                           "fix": "Do it.", "suggestion": "x"}]}
+        report = build_report("zopencommunity", "meta", alerts, validate_verdicts(raw, alerts))
+        self.assertIn("[T](u) · `a.c:1`", report)
+        for text in ("Do it.", "why", "confidence", "```diff", "<details>"):
+            self.assertNotIn(text, report)
         self.assertEqual(suggestion_diff("import os", ""), ["- import os"])  # empty suggestion deletes the line
         self.assertEqual(suggestion_diff("```", "x"), [])  # never break out of the code fence
         self.assertEqual(suggestion_diff(None, "x"), [])
-        alerts, verdicts = alerts_and_verdicts(2, "medium")
-        report = build_report("zopencommunity", "meta", alerts, verdicts)
-        self.assertNotIn("<details>", report)
-        self.assertIn("why _(confidence: medium)_", report)
 
     def test_clean_suggestion(self):
         flagged = "    strcpy(buf, src);"

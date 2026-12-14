@@ -489,8 +489,8 @@ def main() -> int:
             alerts_data.sort(key=lambda a: (a.get("_origin") != "new",
                                             SEVERITY_RANK.get(alert_severity(a).lower(), 2)))
             if len(alerts_data) > args.max_alerts:
-                notes.append(f"{len(alerts_data)} open alerts found; only the first {args.max_alerts} "
-                             "(new first, then by severity) were triaged. Re-run with --max-alerts or --alert-number for the rest.")
+                notes.append(f"Showing the {args.max_alerts} most severe of {len(alerts_data)} open alerts. "
+                             "To check a specific one, run the workflow with its alert number.")
                 alerts_data = alerts_data[:args.max_alerts]
 
     # Build facts document

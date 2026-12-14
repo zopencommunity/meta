@@ -28,7 +28,6 @@ from codeql_alert_triage import REPO_NAME_RE  # noqa: E402
 
 VERDICTS = {"false_positive", "true_positive", "needs_review"}
 CONFIDENCE = {"high", "medium", "low"}
-MAX_EXPANDED_FIXES = 5  # Longer lists of issues to fix are collapsed in the report
 MAX_SUGGESTION_LINES = 5
 MAX_SUGGESTION_CHARS = 1000
 
@@ -196,6 +195,11 @@ def _md(value: object) -> str:
     return text.replace("<", "&lt;").replace(">", "&gt;").replace("@", "@\u200b").replace("|", "\\|")
 
 
+def is_must_fix(alert: dict) -> bool:
+    """High and medium severity (the red and orange badges) are shown in full; low ones are collapsed."""
+    return SEVERITY_BADGE.get(str(alert["severity"]).lower(), ("🟠", "Medium"))[1] != "Low"
+
+
 def _alert_line(alert: dict, detail: str) -> list[str]:
     emoji, label = SEVERITY_BADGE.get(str(alert["severity"]).lower(), ("🟠", "Medium"))
     title = _md(alert.get("title") or alert["rule_id"]).replace("[", "(").replace("]", ")")
@@ -237,25 +241,24 @@ def build_report(owner: str, repo: str, alerts: list[dict], verdicts: dict[int, 
     ]
 
     if real:
-        # One line per alert: severity, linked title and location. An alert with a one-line fix says so
-        # (the fix itself is a review suggestion or a commit); only the others get a fix sentence. A long
-        # list is collapsed so the comment stays short.
-        collapse = len(real) > MAX_EXPANDED_FIXES
-        title = f"{len(real)} {scope}issue(s) to fix"
-        lines += [f"<details><summary><b>{title}</b></summary>", ""] if collapse else [f"**{title}**"]
-        for alert in real:
-            v = verdicts[alert["number"]]
-            diff = suggestion_diff(alert.get("flagged_text"), v["suggestion"])
-            if diff:
-                # The one-line fix, shown right under the alert. On a PR it is also posted as a
-                # clickable review suggestion; for an existing alert there is no diff to click on.
-                lines += _alert_line(alert, "") + ["  ```diff"] + [f"  {row}" for row in diff] + ["  ```"]
-                continue
-            detail = f"**Fix:** {_md(v['fix'] or 'see the alert').rstrip('. ')}."
-            if v["confidence"] != "high":
-                detail += f" {_md(v['rationale'])} _(confidence: {v['confidence']})_"
-            lines += _alert_line(alert, detail)
-        lines += ["", "</details>", ""] if collapse else [""]
+        # Just the linked title and location of each alert, no explanation. High and medium severity must
+        # be fixed: they are listed first, with the one-line fix as a diff when there is one (on a PR it is
+        # also a clickable review suggestion). Low severity alerts are collapsed so the comment stays short.
+        must, minor = [a for a in real if is_must_fix(a)], [a for a in real if not is_must_fix(a)]
+        if must:
+            lines += [f"**🔴 {len(must)} {scope}issue(s) must be fixed**"]
+            for alert in must:
+                v = verdicts[alert["number"]]
+                diff = suggestion_diff(alert.get("flagged_text"), v["suggestion"])
+                lines += _alert_line(alert, "")
+                if diff:
+                    lines += ["  ```diff"] + [f"  {row}" for row in diff] + ["  ```"]
+            lines.append("")
+        if minor:
+            lines += [f"<details><summary>🟡 {len(minor)} low severity {scope}issue(s)</summary>", ""]
+            for alert in minor:
+                lines += _alert_line(alert, "")
+            lines += ["", "</details>", ""]
 
     if unsure:
         lines += [f"**{len(unsure)} {scope}alert(s) need manual review.** "
