@@ -28,6 +28,7 @@ from codeql_alert_triage import REPO_NAME_RE  # noqa: E402
 
 VERDICTS = {"false_positive", "true_positive", "needs_review"}
 CONFIDENCE = {"high", "medium", "low"}
+MAX_EXPANDED_FIXES = 5  # Longer lists of issues to fix are collapsed in the report
 MAX_SUGGESTION_LINES = 5
 MAX_SUGGESTION_CHARS = 1000
 
@@ -149,6 +150,16 @@ def validate_verdicts(raw: dict, alerts: list[dict]) -> dict[int, dict]:
     return out
 
 
+def suggestion_diff(original: object, suggestion: object) -> list[str]:
+    """Diff rows (- old, + new) for a proposed replacement, or [] when there is nothing safe to show."""
+    if not isinstance(original, str) or not isinstance(suggestion, str) or "```" in original:
+        return []
+    rows = [f"- {line}" for line in original.split("\n")]
+    if suggestion:
+        rows += [f"+ {line}" for line in suggestion.split("\n")]
+    return rows
+
+
 def build_suggestions(alerts: list[dict], verdicts: dict[int, dict]) -> list[dict]:
     """One entry per true positive that has a validated replacement for its flagged lines."""
     out = []
@@ -226,12 +237,25 @@ def build_report(owner: str, repo: str, alerts: list[dict], verdicts: dict[int, 
     ]
 
     if real:
-        lines += [f"**{len(real)} {scope}issue(s) to fix**"]
+        # One line per alert: severity, linked title and location. An alert with a one-line fix says so
+        # (the fix itself is a review suggestion or a commit); only the others get a fix sentence. A long
+        # list is collapsed so the comment stays short.
+        collapse = len(real) > MAX_EXPANDED_FIXES
+        title = f"{len(real)} {scope}issue(s) to fix"
+        lines += [f"<details><summary><b>{title}</b></summary>", ""] if collapse else [f"**{title}**"]
         for alert in real:
             v = verdicts[alert["number"]]
-            fix = _md(v["fix"] or "see the alert")
-            lines += _alert_line(alert, f"**Fix:** {fix}. {_md(v['rationale'])} _(confidence: {v['confidence']})_")
-        lines.append("")
+            diff = suggestion_diff(alert.get("flagged_text"), v["suggestion"])
+            if diff:
+                # The one-line fix, shown right under the alert. On a PR it is also posted as a
+                # clickable review suggestion; for an existing alert there is no diff to click on.
+                lines += _alert_line(alert, "") + ["  ```diff"] + [f"  {row}" for row in diff] + ["  ```"]
+                continue
+            detail = f"**Fix:** {_md(v['fix'] or 'see the alert').rstrip('. ')}."
+            if v["confidence"] != "high":
+                detail += f" {_md(v['rationale'])} _(confidence: {v['confidence']})_"
+            lines += _alert_line(alert, detail)
+        lines += ["", "</details>", ""] if collapse else [""]
 
     if unsure:
         lines += [f"**{len(unsure)} {scope}alert(s) need manual review.** "

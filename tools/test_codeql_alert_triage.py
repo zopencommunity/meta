@@ -17,11 +17,13 @@ from tools.codeql_alert_actions import (
     build_report,
     build_suggestions,
     clean_suggestion,
+    suggestion_diff,
     validate_verdicts,
 )
 from tools.codeql_alert_fix import (
     apply_replacements,
     branch_name,
+    commit_message,
     build_pr_body,
 )
 
@@ -159,6 +161,39 @@ class CodeQLAlertTriageTests(unittest.TestCase):
             self.assertIn("🟡 Changes recommended", report)
             self.assertIn("`src/tool_operate.c:10`", report)
             self.assertIn("Use strlcpy or bounded length check", report)
+            # High-confidence fixes are one line: the rationale is left out
+            self.assertNotIn("Unbounded copy", report)
+
+    def test_report_collapses_long_fix_lists(self):
+        def alerts_and_verdicts(count: int, confidence: str):
+            alerts = [{"number": n, "path": "a.c", "start_line": n, "end_line": n, "rule_id": "r", "title": "T",
+                       "html_url": "u", "severity": "low"} for n in range(1, count + 1)]
+            raw = {"alerts": [{"number": n, "verdict": "true_positive", "confidence": confidence,
+                               "rationale": "why", "fix": "Do it."} for n in range(1, count + 1)]}
+            return alerts, validate_verdicts(raw, alerts)
+
+        alerts, verdicts = alerts_and_verdicts(6, "high")
+        report = build_report("zopencommunity", "meta", alerts, verdicts)
+        self.assertIn("<details><summary><b>6 issue(s) to fix</b></summary>", report)
+        self.assertNotIn("Do it..", report)
+        self.assertIn("Do it.", report)  # no one-line fix: the fix sentence is shown
+        # With a one-line fix the report stays at title, link and location
+        for v in verdicts.values():
+            v["suggestion"] = "x"
+        # No flagged text to diff against: fall back to the fix sentence
+        self.assertIn("Do it.", build_report("zopencommunity", "meta", alerts, verdicts))
+        for a in alerts:
+            a["flagged_text"] = "import os"
+        report = build_report("zopencommunity", "meta", alerts, verdicts)
+        self.assertNotIn("Do it.", report)
+        self.assertIn("  ```diff\n  - import os\n  + x\n  ```", report)
+        self.assertEqual(suggestion_diff("import os", ""), ["- import os"])  # empty suggestion deletes the line
+        self.assertEqual(suggestion_diff("```", "x"), [])  # never break out of the code fence
+        self.assertEqual(suggestion_diff(None, "x"), [])
+        alerts, verdicts = alerts_and_verdicts(2, "medium")
+        report = build_report("zopencommunity", "meta", alerts, verdicts)
+        self.assertNotIn("<details>", report)
+        self.assertIn("why _(confidence: medium)_", report)
 
     def test_clean_suggestion(self):
         flagged = "    strcpy(buf, src);"
@@ -215,6 +250,9 @@ class CodeQLAlertTriageTests(unittest.TestCase):
             "number": 3, "title": "Bad <b>[x]", "html_url": "https://x/3", "path": "a.c", "start_line": 1,
             "fix": "Use @team strlcpy", "rationale": "because", "confidence": "high"}], [9])
         self.assertIn("Review every change", body)
+        self.assertEqual(commit_message({"title": "Unused import", "path": "a.c", "start_line": 4, "number": 3,
+                                         "html_url": "https://x/3"}),
+                         "fix(codeql): Unused import (a.c:4)\n\nCodeQL alert #3: https://x/3")
         self.assertIn("#9", body)
         self.assertNotIn("<b>", body)
         self.assertNotIn("@team", body)

@@ -54,23 +54,29 @@ def apply_replacements(content: str, items: list[dict]) -> tuple[str, list[int],
     return "\n".join(lines), sorted(applied), sorted(skipped)
 
 
+def commit_title(item: dict) -> str:
+    """Linked alert title and location, safe to use in Markdown."""
+    title = _md(item["title"]).replace("[", "(").replace("]", ")")
+    return f"[{title}]({item['html_url']}) · `{item['path']}:{item['start_line']}`"
+
+
+def commit_message(item: dict) -> str:
+    title = " ".join(str(item["title"]).split())[:80]
+    return f"fix(codeql): {title} ({item['path']}:{item['start_line']})\n\nCodeQL alert #{item['number']}: {item['html_url']}"
+
+
 def branch_name(numbers: list[int]) -> str:
     return (BRANCH_PREFIX + "alert-" + "-".join(str(n) for n in sorted(numbers)))[:MAX_BRANCH_LEN]
 
 
 def build_pr_body(items: list[dict], skipped: list[int]) -> str:
     lines = [
-        "Draft fixes for open CodeQL alerts, proposed by Copilot and checked only for matching the flagged lines.",
-        "**Review every change before merging**: nothing here has been compiled or tested.",
+        "One commit per CodeQL alert, proposed by Copilot. **Review every change before merging**: "
+        "nothing here has been compiled or tested.",
         "",
     ]
     for item in sorted(items, key=lambda i: i["number"]):
-        title = _md(item["title"]).replace("[", "(").replace("]", ")")
-        lines.append(f"- [{title}]({item['html_url']}) · `{item['path']}:{item['start_line']}`")
-        if item.get("fix"):
-            lines.append(f"  - Fix: {_md(item['fix'])}")
-        if item.get("rationale"):
-            lines.append(f"  - Why: {_md(item['rationale'])} _(confidence: {item['confidence']})_")
+        lines.append(f"- {commit_title(item)}")
     if skipped:
         lines += ["", "Skipped (the file no longer matches what CodeQL flagged): "
                       + ", ".join(f"#{n}" for n in skipped)]
@@ -122,8 +128,7 @@ def main() -> int:
     for item in suggestions:
         by_path.setdefault(item["path"], []).append(item)
 
-    new_files: list[tuple[str, str, str]] = []  # (path, new content, blob sha)
-    applied_items: list[dict] = []
+    files: list[tuple[str, str, str, list[dict]]] = []  # (path, content, blob sha, items)
     skipped: list[int] = []
     for path, items in sorted(by_path.items()):
         quoted = urllib.parse.quote(path)
@@ -138,12 +143,14 @@ def main() -> int:
             sys.stderr.write(f"Skipping {path}: {error}\n")
             skipped += [i["number"] for i in items]
             continue
-        new_content, applied, not_applied = apply_replacements(content, items)
-        skipped += not_applied
-        if applied:
-            new_files.append((path, new_content, res["sha"]))
-            applied_items += [i for i in items if i["number"] in applied]
+        files.append((path, content, res["sha"], items))
 
+    # Which alerts can be applied is decided up front (each against the unmodified file), so the branch
+    # is only created when there is something to commit.
+    plan = [(path, content, sha, [i for i in items if apply_replacements(content, [i])[1]])
+            for path, content, sha, items in files]
+    applied_items = [i for _, _, _, items in plan for i in items]
+    skipped += [i["number"] for _, _, _, items in files for i in items if i not in applied_items]
     if not applied_items:
         print(f"No suggestion still matches the code on {base}; no PR opened. Skipped alerts: {sorted(skipped)}")
         return 0
@@ -155,23 +162,35 @@ def main() -> int:
         sys.stderr.write(f"Error: cannot create branch {branch} (it may already exist): {err}\n")
         return 1
 
-    numbers = ", ".join(f"#{n}" for n in sorted(i["number"] for i in applied_items))
-    for path, new_content, blob_sha in new_files:
-        _, err = github_request(f"repos/{owner}/{repo}/contents/{urllib.parse.quote(path)}", token, "PUT", {
-            "message": f"fix(codeql): address alert(s) in {path}",
-            "content": base64.b64encode(new_content.encode("utf-8")).decode("ascii"),
-            "sha": blob_sha,
-            "branch": branch,
-        })
-        if err:
-            sys.stderr.write(f"Error: cannot commit {path} to {branch}: {err}\n")
-            return 1
+    committed: list[dict] = []
+    # One commit per alert. Bottom-up within a file, so a commit never shifts the lines of the next one.
+    for path, content, blob_sha, items in plan:
+        for item in sorted(items, key=lambda i: i["start_line"], reverse=True):
+            content, applied, not_applied = apply_replacements(content, [item])
+            if not applied:  # overlaps an alert committed just before it
+                skipped += not_applied
+                continue
+            res, err = github_request(f"repos/{owner}/{repo}/contents/{urllib.parse.quote(path)}", token, "PUT", {
+                "message": commit_message(item),
+                "content": base64.b64encode(content.encode("utf-8")).decode("ascii"),
+                "sha": blob_sha,
+                "branch": branch,
+            })
+            if err or not isinstance(res, dict):
+                sys.stderr.write(f"Error: cannot commit {path} to {branch}: {err}\n")
+                return 1
+            blob_sha = res["content"]["sha"]
+            committed.append(item)
+
+    if not committed:
+        sys.stderr.write(f"Error: nothing could be committed to {branch}; delete the empty branch.\n")
+        return 1
 
     pr, err = github_request(f"repos/{owner}/{repo}/pulls", token, "POST", {
-        "title": f"fix(codeql): address alert(s) {numbers}",
+        "title": "fix(codeql): address alert(s) " + ", ".join(f"#{i['number']}" for i in sorted(committed, key=lambda i: i["number"])),
         "head": branch,
         "base": base,
-        "body": build_pr_body(applied_items, sorted(skipped)),
+        "body": build_pr_body(committed, sorted(skipped)),
         "draft": True,
     })
     if err or not isinstance(pr, dict):
