@@ -15,7 +15,6 @@ import matplotlib.pyplot as plt
 import matplotlib.dates as mdates
 import calendar
 import traceback
-import time
 import concurrent.futures # For parallelism
 
 # --- Configuration ---
