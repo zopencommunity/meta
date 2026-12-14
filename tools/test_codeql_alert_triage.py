@@ -7,6 +7,7 @@ from tools.codeql_alert_triage import (
     extract_code_snippet,
     find_declarations,
     normalize_alert_path,
+    normalize_repo_name,
     parse_repo_name,
     parse_slash_command_args,
     window_bounds,
@@ -14,7 +15,14 @@ from tools.codeql_alert_triage import (
 )
 from tools.codeql_alert_actions import (
     build_report,
+    build_suggestions,
+    clean_suggestion,
     validate_verdicts,
+)
+from tools.codeql_alert_fix import (
+    apply_replacements,
+    branch_name,
+    build_pr_body,
 )
 
 
@@ -25,17 +33,17 @@ class CodeQLAlertTriageTests(unittest.TestCase):
         self.assertEqual(parse_repo_name("otherorg/testport"), ("otherorg", "testport"))
 
     def test_repo_name_normalization_in_main_logic(self):
-        # Test how repo name with or without org should be normalized if 'port' suffix is missing
         for raw, expected_owner, expected_name in [
             ("curl", "zopencommunity", "curlport"),
             ("zopencommunity/curl", "zopencommunity", "curlport"),
             ("curlport", "zopencommunity", "curlport"),
             ("zopencommunity/curlport", "zopencommunity", "curlport"),
             ("meta", "zopencommunity", "meta"),
+            ("CurlPort", "zopencommunity", "CurlPort"),
+            ("Meta", "zopencommunity", "Meta"),
         ]:
             owner, repo_name = parse_repo_name(raw)
-            if not repo_name.endswith("port") and repo_name != "meta":
-                repo_name = f"{repo_name}port"
+            repo_name = normalize_repo_name(repo_name)
             self.assertEqual((owner, repo_name), (expected_owner, expected_name))
 
     def test_normalize_alert_path(self):
@@ -43,12 +51,19 @@ class CodeQLAlertTriageTests(unittest.TestCase):
         self.assertEqual(normalize_alert_path("./curlport/src/tool_operate.c", "curlport"), "src/tool_operate.c")
         self.assertEqual(normalize_alert_path("src/tool_operate.c", "curlport"), "src/tool_operate.c")
         self.assertEqual(normalize_alert_path("lib/easy.c", "curlport"), "lib/easy.c")
+        # Dot-prefixed paths must keep their leading dot
+        self.assertEqual(normalize_alert_path(".github/workflows/ci.yml", "curlport"), ".github/workflows/ci.yml")
+        self.assertEqual(normalize_alert_path("./.github/workflows/ci.yml", "curlport"), ".github/workflows/ci.yml")
+        self.assertEqual(normalize_alert_path("./.gitignore", "curlport"), ".gitignore")
+        # Repo-name prefix is matched case-insensitively
+        self.assertEqual(normalize_alert_path("CurlPort/src/tool_operate.c", "curlport"), "src/tool_operate.c")
+        self.assertEqual(normalize_alert_path("curlport/src/tool_operate.c", "CurlPort"), "src/tool_operate.c")
 
     def test_parse_slash_command_args(self):
         # Basic repo
         self.assertEqual(parse_slash_command_args("/codeql curlport"), ("curlport", None, None))
         self.assertEqual(parse_slash_command_args("/analyze-codeql zopencommunity/curlport"), ("zopencommunity/curlport", None, None))
-        
+
         # Alert number
         self.assertEqual(parse_slash_command_args("/codeql curlport 42"), ("curlport", 42, None))
         self.assertEqual(parse_slash_command_args("/codeql curlport alert:15"), ("curlport", 15, None))
@@ -62,6 +77,10 @@ class CodeQLAlertTriageTests(unittest.TestCase):
         self.assertEqual(parse_slash_command_args("/codeql curlport pr#42"), ("curlport", None, 42))
         self.assertEqual(parse_slash_command_args("/codeql curlport --pr 42"), ("curlport", None, 42))
         self.assertEqual(parse_slash_command_args("/codeql curlport --pr=42"), ("curlport", None, 42))
+
+        # A dangling option is never taken as the repository name
+        self.assertEqual(parse_slash_command_args("/codeql --pr"), (None, None, None))
+        self.assertEqual(parse_slash_command_args("/codeql curlport --pr abc"), ("curlport", None, None))
 
         # Combined repo, alert, PR
         self.assertEqual(parse_slash_command_args("/codeql curlport --alert 15 --pr 42"), ("curlport", 15, 42))
@@ -115,7 +134,7 @@ class CodeQLAlertTriageTests(unittest.TestCase):
                 "_origin": "new",
             }]
             write_alerts_json(str(json_path), "zopencommunity", "curlport", 5, ["note 1"], raw_alerts, 0)
-            
+
             data = json.loads(json_path.read_text(encoding="utf-8"))
             self.assertEqual(data["owner"], "zopencommunity")
             self.assertEqual(data["repo"], "curlport")
@@ -140,6 +159,60 @@ class CodeQLAlertTriageTests(unittest.TestCase):
             self.assertIn("🟡 Changes recommended", report)
             self.assertIn("`src/tool_operate.c:10`", report)
             self.assertIn("Use strlcpy or bounded length check", report)
+
+    def test_clean_suggestion(self):
+        flagged = "    strcpy(buf, src);"
+        self.assertEqual(clean_suggestion("    strlcpy(buf, src, sizeof buf);\n", flagged), "    strlcpy(buf, src, sizeof buf);")
+        # Unusable replacements are dropped, so the alert keeps its text-only fix
+        for bad in (None, 5, "", "   \n", flagged, "```c\nx\n```", "a\r\nb\rc", "x" * 2000, "\n".join(["x"] * 6)):
+            self.assertEqual(clean_suggestion(bad, flagged), "", repr(bad)[:30])
+        # No flagged text known (file not fetched, or alert spans too many lines): never suggest
+        self.assertEqual(clean_suggestion("x = 1", None), "")
+        self.assertEqual(clean_suggestion("x = 1", "  "), "")
+
+    def test_suggestions_only_for_true_positives_with_valid_replacement(self):
+        alerts = [
+            {"number": n, "path": "a.c", "start_line": 3, "end_line": 3, "rule_id": "r", "title": "T",
+             "html_url": "u", "flagged_text": "  old();"} for n in (1, 2, 3)
+        ]
+        raw = {"alerts": [
+            {"number": 1, "verdict": "true_positive", "confidence": "high", "rationale": "r", "fix": "f",
+             "suggestion": "  new();"},
+            {"number": 2, "verdict": "false_positive", "confidence": "high", "rationale": "r", "fix": None,
+             "suggestion": "  new();"},
+            {"number": 3, "verdict": "true_positive", "confidence": "high", "rationale": "r", "fix": "f",
+             "suggestion": "  old();"},
+        ]}
+        verdicts = validate_verdicts(raw, alerts)
+        self.assertEqual([s["number"] for s in build_suggestions(alerts, verdicts)], [1])
+        self.assertEqual(build_suggestions(alerts, validate_verdicts({}, alerts)), [])
+
+    def test_apply_replacements(self):
+        content = "a\nb\nc\nd\ne"
+
+        def item(num, start, end, original, suggestion):
+            return {"number": num, "start_line": start, "end_line": end, "original": original, "suggestion": suggestion}
+
+        # Two edits in one file, one growing the file, applied without shifting each other
+        new, applied, skipped = apply_replacements(
+            content, [item(1, 2, 2, "b", "b1\nb2"), item(2, 4, 4, "d", "D")])
+        self.assertEqual((new, applied, skipped), ("a\nb1\nb2\nc\nD\ne", [1, 2], []))
+        # File changed since the scan, out-of-range lines and overlapping edits are skipped
+        new, applied, skipped = apply_replacements(
+            content, [item(1, 2, 2, "STALE", "x"), item(2, 9, 9, "z", "x"),
+                      item(3, 3, 4, "c\nd", "cd"), item(4, 4, 4, "d", "x")])
+        self.assertEqual((new, applied, skipped), ("a\nb\nc\nx\ne", [4], [1, 2, 3]))
+
+    def test_fix_pr_branch_and_body(self):
+        self.assertEqual(branch_name([7, 3]), "codeql-fix/alert-3-7")
+        self.assertLessEqual(len(branch_name(list(range(1, 500)))), 80)
+        body = build_pr_body([{
+            "number": 3, "title": "Bad <b>[x]", "html_url": "https://x/3", "path": "a.c", "start_line": 1,
+            "fix": "Use @team strlcpy", "rationale": "because", "confidence": "high"}], [9])
+        self.assertIn("Review every change", body)
+        self.assertIn("#9", body)
+        self.assertNotIn("<b>", body)
+        self.assertNotIn("@team", body)
 
 
 if __name__ == "__main__":

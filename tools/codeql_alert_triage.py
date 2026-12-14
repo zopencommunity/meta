@@ -39,6 +39,7 @@ MAX_FETCH = 300  # Upper bound on alerts fetched (and compared) per list
 PAGE_SIZE = 100
 MAX_DECLARATIONS = 20  # Declarations/#defines shown per alert
 MAX_IDENTIFIERS = 15  # Identifiers looked up per alert
+MAX_FLAGGED_LINES = 5  # Alerts spanning more lines are not eligible for a one-click suggestion
 REPO_NAME_RE = re.compile(r"^[a-zA-Z0-9_.-]+$")
 IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 SEVERITY_RANK = {"critical": 0, "high": 1, "error": 1, "medium": 2, "warning": 2, "low": 3, "note": 3}
@@ -57,7 +58,8 @@ def get_token(args_token: str | None) -> str:
     return token.strip()
 
 
-def github_request(endpoint: str, token: str) -> tuple[dict | list | None, str | None]:
+def github_request(endpoint: str, token: str, method: str = "GET",
+                   body: dict | None = None) -> tuple[dict | list | None, str | None]:
     url = f"{API}/{endpoint.lstrip('/')}"
     headers = {
         "Accept": "application/vnd.github+json",
@@ -66,8 +68,12 @@ def github_request(endpoint: str, token: str) -> tuple[dict | list | None, str |
     }
     if token:
         headers["Authorization"] = f"Bearer {token}"
+    payload = None
+    if body is not None:
+        payload = json.dumps(body).encode("utf-8")
+        headers["Content-Type"] = "application/json"
 
-    req = urllib.request.Request(url, headers=headers)
+    req = urllib.request.Request(url, data=payload, headers=headers, method=method)
     ctx = None
     cert_path = Path(__file__).resolve().parent.parent / "cacert.pem"
     if cert_path.exists():
@@ -77,7 +83,7 @@ def github_request(endpoint: str, token: str) -> tuple[dict | list | None, str |
     try:
         with urllib.request.urlopen(req, timeout=30, context=ctx) as resp:
             data = resp.read()
-            return json.loads(data.decode("utf-8")), None
+            return json.loads(data.decode("utf-8") or "{}"), None
     except urllib.error.HTTPError as e:
         msg = f"HTTP {e.code} ({e.reason})"
         sys.stderr.write(f"HTTPError {e.code} fetching {url}: {e.reason}\n")
@@ -180,13 +186,22 @@ def parse_repo_name(raw_repo: str) -> tuple[str, str]:
     return ORG, raw
 
 
+def normalize_repo_name(repo_name: str) -> str:
+    """Add the 'port' suffix to short names ('curl' -> 'curlport'); 'meta' is left alone."""
+    if repo_name.lower().endswith("port") or repo_name.lower() == "meta":
+        return repo_name
+    return f"{repo_name}port"
+
+
 def normalize_alert_path(path: str, repo: str) -> str:
     """Normalize file paths by removing leading './' and redundant '<repo>/' prefixes."""
     cleaned = path.strip()
+    # Strip only literal "./" segments; lstrip("./") would also eat the dots of ".github/".
     while cleaned.startswith("./"):
         cleaned = cleaned[2:]
+    cleaned = cleaned.lstrip("/")
     prefix = f"{repo}/"
-    if cleaned.startswith(prefix):
+    if cleaned.lower().startswith(prefix.lower()):
         return cleaned[len(prefix):]
     return cleaned
 
@@ -248,7 +263,8 @@ def parse_slash_command_args(comment_body: str) -> tuple[str | None, int | None,
                 alert_no = int(part)
             idx += 1
             continue
-        if not repo and re.match(r"^[a-zA-Z0-9_.-]+(?:/[a-zA-Z0-9_.-]+)?$", part):
+        # Options (e.g. a dangling "--pr") are never a repository name.
+        if not repo and not part.startswith("-") and re.match(r"^[a-zA-Z0-9_.-]+(?:/[a-zA-Z0-9_.-]+)?$", part):
             repo = part
             idx += 1
             continue
@@ -336,6 +352,7 @@ def write_alerts_json(path: str, owner: str, repo: str, pr: int | None, notes: l
             "start_line": loc.get("start_line", 1),
             "end_line": loc.get("end_line", loc.get("start_line", 1)),
             "origin": alert.get("_origin"),
+            "flagged_text": alert.get("_flagged_text"),
         })
     json_path = Path(path)
     json_path.parent.mkdir(parents=True, exist_ok=True)
@@ -391,9 +408,8 @@ def main() -> int:
         return 1
 
     owner, repo_name = parse_repo_name(target_repo)
-    if not repo_name.endswith("port") and repo_name != "meta":
-        # If user passed "curl" or "zopencommunity/curl", normalize to "curlport"
-        repo_name = f"{repo_name}port"
+    # If user passed "curl" or "zopencommunity/curl", normalize to "curlport"
+    repo_name = normalize_repo_name(repo_name)
 
     out_path = Path(args.output)
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -566,6 +582,10 @@ def main() -> int:
             if file_content is None and norm_path != file_path:
                 file_content = fetch_raw_file(owner, repo_name, file_path, [commit_sha, ref], token)
             if file_content:
+                if end_line - start_line < MAX_FLAGGED_LINES:
+                    # The exact flagged lines, so a proposed replacement can be checked against them.
+                    flagged = file_content.splitlines()[start_line - 1:end_line]
+                    alert["_flagged_text"] = "\n".join(flagged) if flagged else None
                 code_snippet = extract_code_snippet(file_content, start_line, end_line)
                 declarations = find_declarations(file_content, start_line, end_line)
 

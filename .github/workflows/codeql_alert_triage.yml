@@ -26,6 +26,11 @@ on:
         description: 'PR (or issue) number in this repository to post the triage summary to'
         required: true
         type: string
+      create_fix_pr:
+        description: 'Also open a DRAFT pull request in the target repo with Copilot-proposed one-line fixes for the true-positive alerts (ignored when pr_number is set). Review before merging.'
+        required: false
+        type: boolean
+        default: false
   issue_comment:
     types: [created]
 
@@ -133,16 +138,30 @@ jobs:
       - name: Run AI Triage
         id: ai_triage
         env:
-          COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN || secrets.COPILOT_TOKEN }}
+          COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}
         run: |
           # Builds a table-only report (no source code). If Copilot is unavailable the script
           # marks every alert "needs review" instead of failing.
           python3 tools/codeql_alert_actions.py \
             --facts /tmp/codeql/triage_facts.md \
             --alerts-json /tmp/codeql/alerts.json \
-            --report /tmp/codeql/triage_report.md
+            --report /tmp/codeql/triage_report.md \
+            --suggestions-json /tmp/codeql/suggestions.json
 
           cat /tmp/codeql/triage_report.md >> $GITHUB_STEP_SUMMARY
+
+      # Hand the validated alerts and replacements to the separate "fix" job, which is the only
+      # job with write access.
+      - name: Upload fix data
+        if: github.event_name == 'workflow_dispatch' && inputs.create_fix_pr && steps.ai_triage.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: codeql-fix-data
+          path: |
+            /tmp/codeql/alerts.json
+            /tmp/codeql/suggestions.json
+          if-no-files-found: warn
+          retention-days: 1
 
       # With a pr_number the summary goes on that PR in the target repo (the app token needs
       # pull-requests: write there). Otherwise it goes on target_issue in this repository.
@@ -151,9 +170,10 @@ jobs:
         uses: actions/github-script@v7
         env:
           TARGET_ISSUE: ${{ steps.gather.outputs.target_issue }}
-          PR_INPUT: ${{ steps.gather.outputs.pr_number || inputs.pr_number }}
+          PR_INPUT: ${{ steps.gather.outputs.pr_number }}
         with:
-          github-token: ${{ steps.app-token.outputs.token || secrets.GITHUB_TOKEN }}
+          # Commenting on a PR in another repo needs the app token; comments in this repo use GITHUB_TOKEN.
+          github-token: ${{ steps.gather.outputs.pr_number && (steps.app-token.outputs.token || secrets.GITHUB_TOKEN) || secrets.GITHUB_TOKEN }}
           script: |
             const fs = require('fs');
             let { owner, repo } = context.repo;
@@ -194,3 +214,63 @@ jobs:
                 body: body
               });
             }
+
+  # Opens a DRAFT pull request in the target repo with the validated one-line fixes. Manual runs only,
+  # never on a schedule or a slash command, and never for alerts found on a PR (those get one-click
+  # suggestions on the PR itself, see codeql.yml). Kept as its own job so the triage job stays read-only.
+  fix:
+    name: Open draft fix PR
+    needs: triage
+    if: ${{ !cancelled() && needs.triage.result == 'success' && github.event_name == 'workflow_dispatch' && inputs.create_fix_pr && inputs.pr_number == '' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      HAS_CODEQL_APP: ${{ secrets.CODEQL_APP_ID != '' && secrets.CODEQL_APP_PRIVATE_KEY != '' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      # No artifact means triage produced no alert data (for example a fetch error): nothing to fix.
+      - name: Download fix data
+        id: download
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: codeql-fix-data
+          path: /tmp/codeql
+
+      - name: Find the target repository
+        id: target
+        if: steps.download.outcome == 'success'
+        run: |
+          # alerts.json was written by codeql_alert_triage.py, which already validated owner and name.
+          python3 -c "import json; d = json.load(open('/tmp/codeql/alerts.json')); print('repo=' + d['repo'])" >> "$GITHUB_OUTPUT"
+
+      # Least privilege: a token limited to the target repo (zopencommunity/meta). On forks there is no app,
+      # and github.token can write to the fork itself.
+      - name: Generate GitHub App Token
+        id: app-token
+        if: steps.download.outcome == 'success' && env.HAS_CODEQL_APP == 'true'
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ secrets.CODEQL_APP_ID }}
+          private-key: ${{ secrets.CODEQL_APP_PRIVATE_KEY }}
+          owner: zopencommunity
+          repositories: ${{ steps.target.outputs.repo }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Open draft pull request
+        if: steps.download.outcome == 'success'
+        env:
+          GITHUB_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
+          CODEQL_TRIAGE_ORG: ${{ github.repository_owner }}
+        run: |
+          python3 tools/codeql_alert_fix.py \
+            --alerts-json /tmp/codeql/alerts.json \
+            --suggestions-json /tmp/codeql/suggestions.json
