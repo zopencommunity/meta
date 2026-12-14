@@ -415,7 +415,6 @@ def get_patch_data_for_commit(repo_path, commit_hash, default_branch_to_restore)
             restore_cmd = ['git', 'checkout', '--force', '--quiet', default_branch_to_restore]
             subprocess.run(restore_cmd, cwd=repo_path, check=True, timeout=60,
                            stderr=subprocess.PIPE, stdout=subprocess.PIPE)
-            original_state_restored = True
         except Exception as e:
             try:
                 subprocess.run(['git', 'reset', '--hard', 'HEAD'], cwd=repo_path, check=False, timeout=30, stderr=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
