@@ -421,7 +421,6 @@ def get_patch_data_for_commit(repo_path, commit_hash, default_branch_to_restore)
                 subprocess.run(['git', 'reset', '--hard', 'HEAD'], cwd=repo_path, check=False, timeout=30, stderr=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
                 subprocess.run(['git', 'clean', '-fd'], cwd=repo_path, check=False, timeout=30, stderr=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
                 subprocess.run(['git', 'checkout', '--force', '--quiet', default_branch_to_restore], cwd=repo_path, check=True, timeout=60, stderr=subprocess.PIPE, stdout=subprocess.PIPE)
-                original_state_restored = True
             except Exception:
                 print(f"FATAL ERROR [{repo_basename}]: Failed to restore branch {default_branch_to_restore} after checking out {commit_hash[:7]}. Err: {e}")
                 print("  Further analysis for this repository might be compromised.")
