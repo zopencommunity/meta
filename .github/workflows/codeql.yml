@@ -439,7 +439,7 @@ jobs:
                   side: 'RIGHT',
                   body: `<!-- codeql-suggestion:${s.number} -->\n**CodeQL:** [${escape(s.title).replace(/[\[\]]/g, '')}](${s.html_url})` +
                         `${s.fix ? `\n\n${escape(s.fix)}.` : ''} _(confidence: ${s.confidence}; AI-generated, review before committing.)_` +
-                        `\n\n\`\`\`suggestion\n${s.suggestion}\n\`\`\``,
+                        `\n\n\`\`\`suggestion\n${s.suggestion ? s.suggestion + '\n' : ''}\`\`\``,
                 };
                 if (s.end_line > s.start_line) { comment.start_line = s.start_line; comment.start_side = 'RIGHT'; }
                 comments.push(comment);

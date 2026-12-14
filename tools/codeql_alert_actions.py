@@ -43,8 +43,10 @@ For each alert decide:
 - suggestion: only for true_positive, otherwise null. Use it only when the whole fix is a small change
   confined to the line(s) marked with the pointer. It is the exact replacement text for those marked
   line(s): complete lines, same indentation, at most 5 lines, no code fences, no line numbers, no
-  explanation. Use null if the fix needs changes elsewhere (declarations, includes, callers) or if you are
-  not certain the replacement compiles and keeps the behaviour.
+  explanation. Use "" (an empty string) when the fix is to delete the marked line(s), for example an unused
+  import or an unused variable whose initialiser has no side effects. Use null if the fix needs changes
+  elsewhere (declarations, includes, callers) or if you are not certain the change compiles and keeps the
+  behaviour.
 
 How to analyse each alert:
 1. Look at the line marked with the pointer first, on its own. A line number from a static analyser may
@@ -100,19 +102,22 @@ def clean_text(value: object, limit: int) -> str:
     return " ".join(text.split())[:limit]
 
 
-def clean_suggestion(value: object, flagged_text: object) -> str:
+def clean_suggestion(value: object, flagged_text: object) -> str | None:
     """Return a replacement for the flagged lines only if it is safe to offer as a one-click change.
 
-    Anything doubtful returns "" and the alert just keeps its text-only fix. Newlines and indentation
-    are kept because they are part of the code.
+    "" means "delete the flagged lines" and None means "no suggestion": anything doubtful returns None
+    and the alert just keeps its text-only fix. Newlines and indentation are kept because they are part
+    of the code.
     """
     if not isinstance(value, str) or not isinstance(flagged_text, str) or not flagged_text.strip():
+        return None
+    if value == "":
         return ""
     text = value.replace("\r\n", "\n").rstrip("\n")
     if not text.strip() or text == flagged_text or "```" in text or "\x00" in text or "\r" in text:
-        return ""
+        return None
     if len(text) > MAX_SUGGESTION_CHARS or len(text.split("\n")) > MAX_SUGGESTION_LINES:
-        return ""
+        return None
     return text
 
 
@@ -133,14 +138,14 @@ def validate_verdicts(raw: dict, alerts: list[dict]) -> dict[int, dict]:
             "confidence": confidence if isinstance(confidence, str) and confidence in CONFIDENCE else "low",
             "rationale": clean_text(item.get("rationale"), 600),
             "fix": "",
-            "suggestion": "",
+            "suggestion": None,
         }
         if out[num]["verdict"] == "true_positive":
             out[num]["fix"] = clean_text(item.get("fix"), 300).replace("`", "")
             out[num]["suggestion"] = clean_suggestion(item.get("suggestion"), known[num].get("flagged_text"))
     for num in known:
         out.setdefault(num, {"verdict": "needs_review", "confidence": "low", "rationale": "No verdict returned by the model.",
-                             "fix": "", "suggestion": ""})
+                             "fix": "", "suggestion": None})
     return out
 
 
@@ -149,7 +154,7 @@ def build_suggestions(alerts: list[dict], verdicts: dict[int, dict]) -> list[dic
     out = []
     for alert in sorted(alerts, key=lambda a: a["number"]):
         verdict = verdicts[alert["number"]]
-        if verdict["verdict"] != "true_positive" or not verdict["suggestion"]:
+        if verdict["verdict"] != "true_positive" or verdict["suggestion"] is None:
             continue
         out.append({
             "number": alert["number"],

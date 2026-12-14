@@ -47,7 +47,8 @@ def apply_replacements(content: str, items: list[dict]) -> tuple[str, list[int],
         if not valid or "\n".join(lines[start - 1:end]) != item["original"]:
             skipped.append(item["number"])
             continue
-        lines[start - 1:end] = item["suggestion"].split("\n")
+        # An empty suggestion deletes the flagged lines.
+        lines[start - 1:end] = item["suggestion"].split("\n") if item["suggestion"] else []
         lowest_applied = start
         applied.append(item["number"])
     return "\n".join(lines), sorted(applied), sorted(skipped)

@@ -163,12 +163,15 @@ class CodeQLAlertTriageTests(unittest.TestCase):
     def test_clean_suggestion(self):
         flagged = "    strcpy(buf, src);"
         self.assertEqual(clean_suggestion("    strlcpy(buf, src, sizeof buf);\n", flagged), "    strlcpy(buf, src, sizeof buf);")
-        # Unusable replacements are dropped, so the alert keeps its text-only fix
-        for bad in (None, 5, "", "   \n", flagged, "```c\nx\n```", "a\r\nb\rc", "x" * 2000, "\n".join(["x"] * 6)):
-            self.assertEqual(clean_suggestion(bad, flagged), "", repr(bad)[:30])
+        # "" means delete the flagged lines (e.g. an unused import)
+        self.assertEqual(clean_suggestion("", flagged), "")
+        # Unusable replacements are dropped (None), so the alert keeps its text-only fix
+        for bad in (None, 5, "   \n", flagged, "```c\nx\n```", "a\r\nb\rc", "x" * 2000, "\n".join(["x"] * 6)):
+            self.assertIsNone(clean_suggestion(bad, flagged), repr(bad)[:30])
         # No flagged text known (file not fetched, or alert spans too many lines): never suggest
-        self.assertEqual(clean_suggestion("x = 1", None), "")
-        self.assertEqual(clean_suggestion("x = 1", "  "), "")
+        self.assertIsNone(clean_suggestion("x = 1", None))
+        self.assertIsNone(clean_suggestion("x = 1", "  "))
+        self.assertIsNone(clean_suggestion("", None))
 
     def test_suggestions_only_for_true_positives_with_valid_replacement(self):
         alerts = [
@@ -202,6 +205,8 @@ class CodeQLAlertTriageTests(unittest.TestCase):
             content, [item(1, 2, 2, "STALE", "x"), item(2, 9, 9, "z", "x"),
                       item(3, 3, 4, "c\nd", "cd"), item(4, 4, 4, "d", "x")])
         self.assertEqual((new, applied, skipped), ("a\nb\nc\nx\ne", [4], [1, 2, 3]))
+        # An empty suggestion deletes the line
+        self.assertEqual(apply_replacements(content, [item(1, 2, 2, "b", "")]), ("a\nc\nd\ne", [1], []))
 
     def test_fix_pr_branch_and_body(self):
         self.assertEqual(branch_name([7, 3]), "codeql-fix/alert-3-7")
