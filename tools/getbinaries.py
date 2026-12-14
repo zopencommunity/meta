@@ -11,7 +11,6 @@ import matplotlib.cm as cm # Keep if still used
 from github import Github
 import os
 import re # Ensure re is imported
-import subprocess # Keep if still used
 rcParams.update({'figure.autolayout': True}) # Keep if still used
 import html # For escaping attribute values
 
