@@ -1231,4 +1231,4 @@ def main():
 if __name__ == "__main__":
     # Add basic check for conflicting arguments? Maybe not needed as --repos overrides.
     exit_code = main()
-    exit(exit_code)
+    raise SystemExit(exit_code)
