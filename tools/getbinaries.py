@@ -6,7 +6,6 @@ import sys
 from collections import defaultdict
 import matplotlib.pyplot as plt # Keep if still used for other outputs
 from matplotlib import rcParams # Keep if still used
-import matplotlib as mpl # Keep if still used
 from github import Github
 import os
 import re # Ensure re is imported
