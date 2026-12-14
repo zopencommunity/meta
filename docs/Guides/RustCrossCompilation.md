@@ -86,8 +86,10 @@ zopen_init() {
   ...                                             # port init
   if [ "${RUST_CROSS_MODE:-off}" != "off" ] && [ -f Cargo.toml ] \
      && [ ! -f "$RUST_PREBUILT" ]; then
-    zopen_rust_cross_compile_on_lop || \
-      echo "[WARN] continuing without Rust"       # FAIL_FAST=0 default
+    zopen_rust_cross_compile_on_lop || {
+      [ "${RUST_CROSS_FAIL_FAST:-0}" = "1" ] && exit 1
+      echo "[WARN] continuing without Rust"
+    }
   fi
 }
 
@@ -108,7 +110,7 @@ RUST_PREBUILT="target/s390x-ibm-zos/release/lib<crate>.a"
 export ZOPEN_BOOTSTRAP="skip" ZOPEN_CONFIGURE="skip"
 export ZOPEN_MAKE="zopen_build_all" ZOPEN_INSTALL="zopen_install_all"
 
-zopen_init() { zopen_rust_cross_compile_on_lop; }   # FAIL_FAST=1 default
+zopen_init() { zopen_rust_cross_compile_on_lop || exit 1; }   # FAIL_FAST=1 default
 zopen_build_all() { [ -f "$RUST_PREBUILT" ]; }
 zopen_install_all() { cp "$RUST_PREBUILT" "$ZOPEN_INSTALL_DIR/lib/"; }
 ```
