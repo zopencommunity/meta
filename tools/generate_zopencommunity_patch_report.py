@@ -1121,7 +1121,6 @@ def main():
             for repo_data in repos_data_list:
                 current_loc_head = repo_data.get('current_loc', 0)
                 current_count_head = repo_data.get('current_patch_count', 0)
-                repo_name = repo_data.get('name', 'Unknown')
 
                 if 'monthly_data' in repo_data:
                      if repo_data['monthly_data'] is None: repo_data['monthly_data'] = {}
