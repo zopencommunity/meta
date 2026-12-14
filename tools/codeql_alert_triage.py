@@ -182,7 +182,9 @@ def parse_repo_name(raw_repo: str) -> tuple[str, str]:
 
 def normalize_alert_path(path: str, repo: str) -> str:
     """Normalize file paths by removing leading './' and redundant '<repo>/' prefixes."""
-    cleaned = path.strip().lstrip("./")
+    cleaned = path.strip()
+    while cleaned.startswith("./"):
+        cleaned = cleaned[2:]
     prefix = f"{repo}/"
     if cleaned.startswith(prefix):
         return cleaned[len(prefix):]
