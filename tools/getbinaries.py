@@ -13,7 +13,6 @@ import os
 import re # Ensure re is imported
 import subprocess # Keep if still used
 import shutil # Keep if still used
-from itertools import chain # Keep if still used
 rcParams.update({'figure.autolayout': True}) # Keep if still used
 import html # For escaping attribute values
 
