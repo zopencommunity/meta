@@ -176,7 +176,7 @@ cleanDangling()
   profiledCounter=0
   for dotenvFile in "${ZOPEN_ROOTFS}"/etc/profiled/*/dotenv; do
     [ -f "${dotenvFile}" ] || continue
-    target=$(awk -F'"' '/^cd /{print $2; exit}' "${dotenvFile}" | sed "s#^\\\${ZOPEN_ROOTFS}#${ZOPEN_ROOTFS}#")
+    target=$(awk -F'"' '/^(if )?cd "/{print $2; exit}' "${dotenvFile}" | sed "s#^\\\${ZOPEN_ROOTFS}#${ZOPEN_ROOTFS}#")
     if [ -z "${target}" ] || [ ! -d "${target}" ]; then
       printVerbose "Removing stale profiled entry '$(dirname "${dotenvFile}")'"
       rm -rf "$(dirname "${dotenvFile}")"

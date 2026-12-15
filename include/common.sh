@@ -433,7 +433,7 @@ else
   if [ "\${displayText}" = "true" ]; then
     /bin/echo "WARNING: ${wpd_name} installation is missing; removing stale profile entry." >&2
   fi
-  /bin/rm -f "${wpd_dir}/dotenv"
+  /bin/rm -f "\${ZOPEN_ROOTFS}/etc/profiled/${wpd_name}/dotenv"
 fi
 EOF
 }
