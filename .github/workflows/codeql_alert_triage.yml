@@ -223,7 +223,7 @@ jobs:
   fix:
     name: Open draft fix PR
     needs: triage
-    if: ${{ !cancelled() && needs.triage.result == 'success' && github.event_name == 'workflow_dispatch' && inputs.create_fix_pr && inputs.pr_number == '' }}
+    if: ${{ !cancelled() && needs.triage.result == 'success' && github.event_name == 'workflow_dispatch' && inputs.create_fix_pr && !inputs.pr_number }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
