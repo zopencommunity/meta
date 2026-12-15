@@ -105,6 +105,12 @@ removeUnusedPackageVersions()
       fi
     fi
   done < "${counterfile}"
+  if [ -z "${current}" ]; then
+    if [ -d "${ZOPEN_ROOTFS}/etc/profiled/${needle}" ]; then
+      printInfo "- Removing stale profiled entry for '${needle}'"
+      rm -rf "${ZOPEN_ROOTFS}/etc/profiled/${needle}"
+    fi
+  fi
   return 0
 }
 
@@ -166,9 +172,24 @@ cleanDangling()
   done < "${counterfile}"
   ${killph} 2> /dev/null # if the timer is not running, the kill will fail
 
+  # Remove profiled dotenv shims whose install target no longer exists
+  profiledCounter=0
+  for dotenvFile in "${ZOPEN_ROOTFS}"/etc/profiled/*/dotenv; do
+    [ -f "${dotenvFile}" ] || continue
+    target=$(awk -F'"' '/^cd /{print $2; exit}' "${dotenvFile}" | sed "s#^\\\${ZOPEN_ROOTFS}#${ZOPEN_ROOTFS}#")
+    if [ -z "${target}" ] || [ ! -d "${target}" ]; then
+      printVerbose "Removing stale profiled entry '$(dirname "${dotenvFile}")'"
+      rm -rf "$(dirname "${dotenvFile}")"
+      profiledCounter=$((profiledCounter + 1))
+    fi
+  done
+
   syslog "${ZOPEN_LOG_PATH}/audit.log" "${LOG_A}" "${CAT_FILE}" "CLEAN" "cleanDangling" "zopen system at '${ZOPEN_ROOTFS}' scanned for dangling symlinks"
 
   ${stats} && printInfo "Cleaned ${counter} dangling symlink$( [ "$counter" -eq 1 ] || echo s )"
+  if ${stats} && [ "${profiledCounter}" -gt 0 ]; then
+    printInfo "Removed ${profiledCounter} stale profiled entr$( [ "${profiledCounter}" -eq 1 ] && echo y || echo ies )"
+  fi
 }
 
 cachePaxMatchesPackage()

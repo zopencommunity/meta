@@ -336,16 +336,17 @@ if [ -n "\$SSH_CONNECTION" ] && [ -z "\$PS1" ] || [ ! -t 1 ]; then
   displayText=false
 fi
 
-if [ -z "\${ZOPEN_QUICK_LOAD}" ]; then
+if [ -z "\${ZOPEN_QUICK_LOAD}" ] && [ -z "\${ZOPEN_SOURCING_DOTENVS}" ]; then
   if [ -e "\${ZOPEN_ROOTFS}/etc/profiled" ]; then
-    dotenvs=\$(find "\${ZOPEN_ROOTFS}/etc/profiled" -type f -name 'dotenv' -print)
+    ZOPEN_SOURCING_DOTENVS=1
     if \$displayText; then
       /bin/printf "Processing \$zot configuration..."
     fi
 
-    for dotenv in \$dotenvs; do
-      . \$dotenv
+    for dotenv in "\${ZOPEN_ROOTFS}"/etc/profiled/*/dotenv; do
+      [ -r "\${dotenv}" ] && . "\${dotenv}"
     done
+    unset ZOPEN_SOURCING_DOTENVS
     if \$displayText; then
       /bin/echo "DONE"
       if [ -n "\${ZOPEN_TOOLSET_OVERRIDE}" ]; then
@@ -354,7 +355,6 @@ if [ -z "\${ZOPEN_QUICK_LOAD}" ]; then
         /bin/echo "NOTE: Conflicting tools (eg. man, cat, grep, make) will NOT take precedence over z/OS /bin tools; Use the prefixed executables instead (eg. zotman, gcat, ggrep, gmake). Pass the option --override-zos-tools if you prefer zopen tools or --help for further options."
       fi
     fi
-    unset dotenvs
   fi
 fi
 unset displayText
@@ -408,6 +408,34 @@ fi
 
 EOF
 
+}
+
+# writeProfiledDotenv <package-name> <rootfs-relative-install-path>
+# Creates/refreshes <ZOPEN_ROOTFS>/etc/profiled/<pkg>/dotenv, a shim that
+# sources the active version's .appenv (or .env). The shim guards the cd so it
+# never sources an unrelated directory's env file, and removes itself when the
+# install target no longer exists.
+writeProfiledDotenv(){
+  wpd_name="$1"
+  wpd_relpath="$2"
+  wpd_dir="${ZOPEN_ROOTFS}/etc/profiled/${wpd_name}"
+  mkdir -p "${wpd_dir}"
+  cat << EOF > "${wpd_dir}/dotenv"
+curdir=\$(pwd)
+if cd "\${ZOPEN_ROOTFS}${wpd_relpath}" 2>/dev/null; then
+  if [ -f ".appenv" ]; then
+    . ./.appenv
+  elif [ -f ".env" ]; then
+    . ./.env
+  fi
+  cd "\$curdir" 2>/dev/null
+else
+  if [ "\${displayText}" = "true" ]; then
+    /bin/echo "WARNING: ${wpd_name} installation is missing; removing stale profile entry." >&2
+  fi
+  /bin/rm -f "${wpd_dir}/dotenv"
+fi
+EOF
 }
 
 curlCmd()

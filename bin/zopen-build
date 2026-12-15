@@ -3543,15 +3543,8 @@ set_active_version()
 {
   PROJECT_NAME="$(getProjectName "${ZOPEN_NAME}")"
   mergeIntoSystem "${PROJECT_NAME}" "${ZOPEN_INSTALL_DIR}" "${ZOPEN_ROOTFS}"
-  mkdir -p "${ZOPEN_ROOTFS}/etc/profiled/${PROJECT_NAME}"
-  cat << EOF > "${ZOPEN_ROOTFS}/etc/profiled/${PROJECT_NAME}/dotenv"
-curdir=\$(pwd)
-cd "${ZOPEN_INSTALL_DIR}" >/dev/null 2>&1
-if [ -f ".appenv" ]; then
-  . ./.appenv
-fi
-cd \$curdir  >/dev/null 2>&1
-EOF
+  writeProfiledDotenv "${PROJECT_NAME}" \
+    "${ZOPEN_PKGINSTALL#"${ZOPEN_ROOTFS}"}/${PROJECT_NAME}/${PROJECT_NAME}"
   printInfo "- Sourcing environment to run any setup"
   (cd "${ZOPEN_INSTALL_DIR}" && ./setup.sh)
   printVerbose "Marking this version as installed"

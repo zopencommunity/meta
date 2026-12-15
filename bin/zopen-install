@@ -646,18 +646,8 @@ handlePackageInstall()
       printInfo "- Checking for env file."
       if [ -f "${baseinstalldir}/${name}/${name}/.env" ] || [ -f "${baseinstalldir}/${name}/${name}/.appenv" ]; then
         printInfo "- .env file found, adding to profiled processing."
-        mkdir -p "${ZOPEN_ROOTFS}/etc/profiled/${name}"
-        cat << EOF > "${ZOPEN_ROOTFS}/etc/profiled/${name}/dotenv"
-curdir=\$(pwd)
-cd "\${ZOPEN_ROOTFS}${ZOPEN_PKGINSTALL##"${ZOPEN_ROOTFS}"}/${name}/${name}" >/dev/null 2>&1
-# If .appenv exists, source it as it's quicker
-if [ -f ".appenv" ]; then
-  . ./.appenv
-elif [ -f ".env" ]; then
-  . ./.env
-fi
-cd \${curdir}  >/dev/null 2>&1
-EOF
+        writeProfiledDotenv "${name}" \
+          "${ZOPEN_PKGINSTALL#"${ZOPEN_ROOTFS}"}/${name}/${name}"
         # meta's setup runs zopen init --refresh; skip it in a --no-bootstrap rootfs.
         if [ "${name}" = "meta" ] && [ -f "${ZOPEN_ROOTFS}/etc/zopen/no-bootstrap" ]; then
           printInfo "- Skipping meta setup for --no-bootstrap rootfs."
