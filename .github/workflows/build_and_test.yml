@@ -155,26 +155,53 @@ jobs:
       - name: Cancel Jenkins Job on GHA cancellation
         if: cancelled()
         run: |
-          BUILD_TO_STOP=""
-          if [ -n "${JENKINS_BUILD_NUMBER}" ]; then
-            BUILD_TO_STOP="${JENKINS_BUILD_NUMBER}"
-          elif [ -n "${JENKINS_QUEUE_NUMBER}" ]; then
-            echo "Resolving Jenkins queue item ${JENKINS_QUEUE_NUMBER}..."
-            QUEUE_JSON=$(curl -k -s -u "${{ secrets.JENKINS_USER }}:${{ secrets.JENKINS_API_TOKEN }}" \
-              "${{ vars.JENKINS_HOST_URL }}/queue/item/${JENKINS_QUEUE_NUMBER}/api/json" || true)
-            BUILD_TO_STOP=$(printf '%s' "${QUEUE_JSON}" | jq -r '.executable.number // empty' 2>/dev/null || true)
-          fi
+          AUTH="${{ secrets.JENKINS_USER }}:${{ secrets.JENKINS_API_TOKEN }}"
+          BASE="${{ vars.JENKINS_HOST_URL }}"
+          JOB_URL="${BASE}/job/PR-Build-Test"
 
-          if [ -n "${BUILD_TO_STOP}" ]; then
-            echo "Stopping Jenkins build ${BUILD_TO_STOP}..."
-            curl -k -X POST -s --fail -u "${{ secrets.JENKINS_USER }}:${{ secrets.JENKINS_API_TOKEN }}" \
-              "${{ vars.JENKINS_HOST_URL }}/job/PR-Build-Test/${BUILD_TO_STOP}/stop"
-            echo "Jenkins build ${BUILD_TO_STOP} stop requested"
+          stop_build() {
+            echo "Stopping Jenkins build $1..."
+            curl -k -X POST -s --fail -u "${AUTH}" "${JOB_URL}/$1/stop" || true
+            echo "Jenkins build $1 stop requested"
+          }
+
+          # Find the build number for a queue item. Once the item starts, the
+          # queue API may be gone, so fall back to matching the running build's
+          # queueId.
+          find_build_for_queue() {
+            qid="$1"
+            queue_json=$(curl -k -s -u "${AUTH}" "${BASE}/queue/item/${qid}/api/json" 2>/dev/null || true)
+            bnum=$(printf '%s' "${queue_json}" | jq -r '.executable.number // empty' 2>/dev/null || true)
+            if [ -z "${bnum}" ]; then
+              builds_json=$(curl -k -s -u "${AUTH}" "${JOB_URL}/api/json?tree=builds[number,queueId]" 2>/dev/null || true)
+              bnum=$(printf '%s' "${builds_json}" | jq -r --arg q "${qid}" '.builds[]? | select(.queueId != null and (.queueId|tostring) == $q) | .number' 2>/dev/null | head -n1)
+            fi
+            printf '%s' "${bnum}"
+          }
+
+          if [ -n "${JENKINS_BUILD_NUMBER}" ]; then
+            stop_build "${JENKINS_BUILD_NUMBER}"
           elif [ -n "${JENKINS_QUEUE_NUMBER}" ]; then
-            echo "Cancelling Jenkins queue item ${JENKINS_QUEUE_NUMBER}..."
-            curl -k -X POST -s --fail -u "${{ secrets.JENKINS_USER }}:${{ secrets.JENKINS_API_TOKEN }}" \
-              "${{ vars.JENKINS_HOST_URL }}/queue/cancelItem?id=${JENKINS_QUEUE_NUMBER}"
-            echo "Jenkins queue item ${JENKINS_QUEUE_NUMBER} cancellation requested"
+            BUILD_TO_STOP=$(find_build_for_queue "${JENKINS_QUEUE_NUMBER}")
+            if [ -z "${BUILD_TO_STOP}" ]; then
+              echo "Cancelling Jenkins queue item ${JENKINS_QUEUE_NUMBER}..."
+              curl -k -X POST -s --fail -u "${AUTH}" "${BASE}/queue/cancelItem?id=${JENKINS_QUEUE_NUMBER}" || true
+              echo "Jenkins queue item ${JENKINS_QUEUE_NUMBER} cancellation requested"
+              # The item may leave the queue between the lookup and cancel, in
+              # which case a build is now running; recheck for it.
+              for attempt in 1 2 3 4 5; do
+                sleep 2
+                BUILD_TO_STOP=$(find_build_for_queue "${JENKINS_QUEUE_NUMBER}")
+                if [ -n "${BUILD_TO_STOP}" ]; then
+                  break
+                fi
+              done
+            fi
+            if [ -n "${BUILD_TO_STOP}" ]; then
+              stop_build "${BUILD_TO_STOP}"
+            else
+              echo "No executable found for queue item ${JENKINS_QUEUE_NUMBER}; assuming it was cancelled"
+            fi
           else
             echo "No Jenkins build or queue number available; nothing to cancel"
           fi
