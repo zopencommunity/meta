@@ -40,6 +40,8 @@ BASH'''
     deleteDir()
   }
 
+  cleanWorkspace()
+
   stage('Build Project') {
     if (!port_github_repo) {
       error "PORT_GITHUB_REPO is required"
@@ -78,8 +80,6 @@ BASH'''
 
 
     def testOption = run_tests ? "" : "-sc"
-
-    cleanWorkspace()
 
     def gpgBindings = [
       file(credentialsId: 'ZOPEN_GPG_PUBLIC_KEY_FILE', variable: 'ZOPEN_GPG_PUBLIC_KEY_FILE'),
