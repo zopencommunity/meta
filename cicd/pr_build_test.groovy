@@ -68,6 +68,7 @@ BASH'''
     }
 
 
+    boolean aborted = false
     try {
       withEnv([
           "PORT_NAME=${port_name}",
@@ -154,9 +155,13 @@ BASH'''
             wait "${build_pid}"
 BASH'''
       }
+    } catch (org.jenkinsci.plugins.workflow.steps.FlowInterruptedException e) {
+      aborted = true
+      currentBuild.result = 'ABORTED'
+      throw e
     } finally {
       try {
-        if (currentBuild.currentResult != 'ABORTED') {
+        if (!aborted) {
           archiveArtifacts artifacts: '**/*_config.log,**/*_build.log,**/*_check.log,**/*_install.log, **/test.status',
                            excludes: '.zopen/**',
                            allowEmptyArchive: true,
