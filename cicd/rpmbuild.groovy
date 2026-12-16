@@ -31,8 +31,10 @@ def gpg_pass_cred  = params.GPG_PASS_CREDENTIAL  ?: "ZOPEN_GPG_SECRET_KEY_PASSPH
 
 node(node_label) {
 
+  deleteDir()
   def ws = env.WORKSPACE
 
+  try {
   stage('Build RPM') {
     if (!project_repo) {
       error "PROJECT_GITHUB_REPO is required"
@@ -139,6 +141,9 @@ BASH'''
     archiveArtifacts artifacts: "rpms/**/*.rpm",
                      allowEmptyArchive: false,
                      fingerprint: true
+  }
+  } finally {
+    deleteDir()
   }
 
 }

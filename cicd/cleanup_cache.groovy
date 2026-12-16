@@ -37,6 +37,8 @@ cleanupNodes.tokenize(',').each { rawNode ->
 
   cleanByNode[targetNode] = {
     node(targetNode) {
+      deleteDir()
+      try {
       stage("Clean cache on ${targetNode}") {
         timeout(time: 60, unit: 'MINUTES') {
           sh """
@@ -59,6 +61,9 @@ cleanupNodes.tokenize(',').each { rawNode ->
             fi
           """
         }
+      }
+      } finally {
+        deleteDir()
       }
     }
   }
