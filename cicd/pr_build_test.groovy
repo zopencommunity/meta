@@ -68,6 +68,7 @@ BASH'''
     }
 
 
+    boolean aborted = false
     try {
       withEnv([
           "PORT_NAME=${port_name}",
@@ -89,6 +90,10 @@ BASH'''
             export NO_COLOR=1
             export ZOPEN_IS_BOT=1
 
+            # Run the build in its own process group so an abort terminates the
+            # whole process tree instead of letting Jenkins force-kill the build.
+            set -m
+            run_build() {
             # Keep the build's zopen rootfs inside the workspace.
             build_rootfs="${WORKSPACE}/.zopen"
 
@@ -137,15 +142,31 @@ BASH'''
               chmod -Rfh u+rwx "${TMPDIR}" 2>/dev/null || true
               rm -rf "${TMPDIR}" 2>/dev/null || true
             fi
+            }
 
+            run_build &
+            build_pid=$!
+            trap '
+              /bin/echo "Abort received; terminating build process group ${build_pid}"
+              /bin/kill -s TERM -- -"${build_pid}" 2>/dev/null || true
+              /bin/sleep 5
+              /bin/kill -s KILL -- -"${build_pid}" 2>/dev/null || true
+            ' TERM INT HUP
+            wait "${build_pid}"
 BASH'''
       }
+    } catch (org.jenkinsci.plugins.workflow.steps.FlowInterruptedException e) {
+      aborted = true
+      currentBuild.result = 'ABORTED'
+      throw e
     } finally {
       try {
-        archiveArtifacts artifacts: '**/*_config.log,**/*_build.log,**/*_check.log,**/*_install.log, **/test.status',
-                         excludes: '.zopen/**',
-                         allowEmptyArchive: true,
-                         fingerprint: true
+        if (!aborted) {
+          archiveArtifacts artifacts: '**/*_config.log,**/*_build.log,**/*_check.log,**/*_install.log, **/test.status',
+                           excludes: '.zopen/**',
+                           allowEmptyArchive: true,
+                           fingerprint: true
+        }
       } finally {
         cleanWorkspace()
       }
