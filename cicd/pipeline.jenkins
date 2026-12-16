@@ -29,6 +29,8 @@ def testStatus = "Skipped"
 
 node('linux')
 {
+  deleteDir()
+  try {
   stage('Build and Test') {
     // Build Job : https://cicd.zopen.community/view/Framework/job/Port-Build/
     buildResult = build job: 'Port-Build', propagate: false, parameters: [string(name: 'PORT_GITHUB_REPO', value: "${repo}"),
@@ -136,6 +138,9 @@ node('linux')
         extraText += "\nBuilt with FORCE_CLANG set to true."
      def slackResponse = slackSend color: 'good', 
         message: "Build for ${repo} (${build_line}) *successful* <${currentBuild.absoluteUrl}|Build #${currentBuild.number}>\n*Test Status:* ${testStatus}${extraText}"
+  }
+  } finally {
+    deleteDir()
   }
 }
 

@@ -4,6 +4,7 @@
 def pulp_repo = params.PULP_REPO ?: "zopen"
 
 node('linux') {
+  deleteDir()
   try {
     stage('Pulp Repo Setup') {
       withCredentials([

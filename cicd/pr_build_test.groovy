@@ -34,6 +34,8 @@ BASH'''
     deleteDir()
   }
 
+  cleanWorkspace()
+
   stage('Build Project') {
     if (!port_github_repo) {
       error "PORT_GITHUB_REPO is required"
@@ -65,8 +67,6 @@ BASH'''
       extraOptions += " --build ${build_line}"
     }
 
-
-    cleanWorkspace()
 
     try {
       withEnv([

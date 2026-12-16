@@ -35,6 +35,8 @@ RunWrapper promoteResult;
 
 node('linux')
 {
+  deleteDir()
+  try {
   stage('RPM Build') {
     // Build Job: RPM-Build
     buildResult = build job: 'RPM-Build', propagate: false, parameters: [
@@ -78,6 +80,9 @@ node('linux')
       slackSend color: 'good', 
         message: "RPM Build Pipeline for ${repo} *successful* <${currentBuild.absoluteUrl}|Build #${currentBuild.number}>${extraText}"
     }
+  }
+  } finally {
+    deleteDir()
   }
 }
 
