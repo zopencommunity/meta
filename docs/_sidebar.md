@@ -23,6 +23,7 @@
 - Contributing
   - [Contributing Python packages](/Guides/PythonContributing.md)
   - [Porting guide](/Guides/Porting.md)
+  - [Rust cross-compilation (LOP -> z/OS)](/Guides/RustCrossCompilation.md)
   - [Leveraging the zoslib library](/Guides/Zoslib.md)
   - [Troubleshooting](/Guides/CommonSolutions.md)
   - [Getting z/OS Access](https://community.ibm.com/zsystems/form/zos-program/)
