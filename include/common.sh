@@ -419,8 +419,8 @@ writeProfiledDotenv(){
   wpd_name="$1"
   wpd_relpath="$2"
   wpd_dir="${ZOPEN_ROOTFS}/etc/profiled/${wpd_name}"
-  mkdir -p "${wpd_dir}"
-  cat << EOF > "${wpd_dir}/dotenv"
+  /bin/mkdir -p "${wpd_dir}"
+  /bin/cat << EOF > "${wpd_dir}/dotenv"
 curdir=\$(pwd)
 if cd "\${ZOPEN_ROOTFS}${wpd_relpath}" 2>/dev/null; then
   if [ -f ".appenv" ]; then
