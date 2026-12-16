@@ -273,13 +273,12 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   # Triage the alerts this pull request introduces and comment on the PR (one comment, updated in place).
-  # Same-repo PRs only: fork PRs get a read-only token and no secrets, so a maintainer can run
-  # "/codeql <repo>" on them instead. The triage scripts come from tools_repo@tools_ref, never from the
-  # PR checkout, and the job only reads alerts and source through the API.
+  # The triage scripts come from tools_repo@tools_ref, never from the PR checkout, and the job only
+  # reads alerts and source through the API.
   triage:
     name: Triage new alerts
     needs: analyze
-    if: ${{ !cancelled() && needs.analyze.result == 'success' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' }}
+    if: ${{ !cancelled() && needs.analyze.result == 'success' && github.event_name == 'pull_request' && github.actor != 'dependabot[bot]' }}
     runs-on: ubuntu-latest
     # A newer push to the same PR supersedes an older triage run.
     concurrency:
@@ -327,13 +326,14 @@ jobs:
 
       - name: Classify the alerts
         env:
-          COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_TOKEN }}
+          COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}
         run: |
           # If Copilot is unavailable the script marks every alert "needs review" instead of failing.
           python3 triage-tools/tools/codeql_alert_actions.py \
             --facts /tmp/codeql/triage_facts.md \
             --alerts-json /tmp/codeql/alerts.json \
-            --report /tmp/codeql/triage_report.md
+            --report /tmp/codeql/triage_report.md \
+            --suggestions-json /tmp/codeql/suggestions.json
           cat /tmp/codeql/triage_report.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Comment on the pull request
@@ -354,17 +354,103 @@ jobs:
 
             // One comment per PR, updated on every push. A PR with no new alerts and no earlier
             // comment gets none, to keep quiet PRs quiet.
-            const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number, per_page: 100 });
-            const existing = comments.find(c => c.user && c.user.login === 'github-actions[bot]' && c.body.includes(marker));
-            // Decide "nothing new" from the alert data, not the rendered text, which can contain
-            // repository paths and model-written rationale.
-            let nothingNew = false;
-            if (fs.existsSync('/tmp/codeql/alerts.json')) {
-              const data = JSON.parse(fs.readFileSync('/tmp/codeql/alerts.json', 'utf8'));
-              nothingNew = Array.isArray(data.alerts) && data.alerts.length === 0;
+            try {
+              const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number, per_page: 100 });
+              const existing = comments.find(c => c.user && c.user.login === 'github-actions[bot]' && c.body.includes(marker));
+              // Decide "nothing new" from the alert data, not the rendered text, which can contain
+              // repository paths and model-written rationale.
+              let nothingNew = false;
+              if (fs.existsSync('/tmp/codeql/alerts.json')) {
+                const data = JSON.parse(fs.readFileSync('/tmp/codeql/alerts.json', 'utf8'));
+                nothingNew = Array.isArray(data.alerts) && data.alerts.length === 0;
+              }
+              if (existing) {
+                await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body: `${marker}\n${body}` });
+              } else if (!nothingNew) {
+                await github.rest.issues.createComment({ owner, repo, issue_number, body: `${marker}\n${body}` });
+              }
+            } catch (err) {
+              core.warning(`Could not post comment to PR #${issue_number} (token may lack pull-requests:write on fork PR): ${err.message}`);
             }
-            if (existing) {
-              await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body: `${marker}\n${body}` });
-            } else if (!nothingNew) {
-              await github.rest.issues.createComment({ owner, repo, issue_number, body: `${marker}\n${body}` });
+
+      # One-click fixes: each validated replacement becomes an inline review comment with a
+      # ```suggestion block, so a reviewer can press "Commit suggestion" (or add it to a batch).
+      # Nothing is committed without that click. A suggestion is posted only if its lines are part of
+      # the PR diff and still match, on the PR head, the lines CodeQL flagged.
+      - name: Suggest fixes on the pull request
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const file = '/tmp/codeql/suggestions.json';
+            if (!fs.existsSync(file)) { return; }
+            const suggestions = JSON.parse(fs.readFileSync(file, 'utf8'));
+            if (!Array.isArray(suggestions) || suggestions.length === 0) { return; }
+
+            const { owner, repo } = context.repo;
+            const pull_number = context.payload.pull_request.number;
+            const head_sha = context.payload.pull_request.head.sha;
+            const escape = (s) => String(s || '').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/@/g, '@\u200b');
+
+            try {
+              // Lines of the new file that appear in the diff (added or context lines), per path.
+              const files = await github.paginate(github.rest.pulls.listFiles, { owner, repo, pull_number, per_page: 100 });
+              const inDiff = new Map();
+              for (const f of files) {
+                if (!f.patch) continue;
+                const lines = new Set();
+                let right = 0;
+                for (const row of f.patch.split('\n')) {
+                  const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(row);
+                  if (hunk) { right = parseInt(hunk[1], 10); continue; }
+                  if (row.startsWith('-') || row.startsWith('\\')) continue;
+                  lines.add(right++);
+                }
+                inDiff.set(f.filename, lines);
+              }
+
+              // Do not repeat a suggestion on later pushes.
+              const existing = await github.paginate(github.rest.pulls.listReviewComments, { owner, repo, pull_number, per_page: 100 });
+              const posted = new Set();
+              for (const c of existing) {
+                const m = /<!-- codeql-suggestion:(\d+) -->/.exec(c.body || '');
+                if (m) posted.add(parseInt(m[1], 10));
+              }
+
+              const comments = [];
+              for (const s of suggestions) {
+                if (posted.has(s.number)) continue;
+                const lines = inDiff.get(s.path);
+                let covered = !!lines;
+                for (let n = s.start_line; covered && n <= s.end_line; n++) covered = lines.has(n);
+                if (!covered) continue;
+                // The alert line numbers come from the merge ref; confirm the PR head has the same text.
+                let current;
+                try {
+                  const res = await github.rest.repos.getContent({ owner, repo, path: s.path, ref: head_sha });
+                  current = Buffer.from(res.data.content, 'base64').toString('utf8').split('\n')
+                    .slice(s.start_line - 1, s.end_line).join('\n');
+                } catch (e) { continue; }
+                if (current !== s.original) continue;
+
+                const comment = {
+                  path: s.path,
+                  line: s.end_line,
+                  side: 'RIGHT',
+                  body: `<!-- codeql-suggestion:${s.number} -->\n**CodeQL:** [${escape(s.title).replace(/[\[\]]/g, '')}](${s.html_url})` +
+                        ` · _AI-suggested, review before committing._` +
+                        `\n\n\`\`\`suggestion\n${s.suggestion ? s.suggestion + '\n' : ''}\`\`\``,
+                };
+                if (s.end_line > s.start_line) { comment.start_line = s.start_line; comment.start_side = 'RIGHT'; }
+                comments.push(comment);
+              }
+              if (comments.length === 0) { core.info('No suggestion applies to this PR diff.'); return; }
+
+              await github.rest.pulls.createReview({
+                owner, repo, pull_number, commit_id: head_sha, event: 'COMMENT',
+                body: `CodeQL triage proposed ${comments.length} one-click fix(es). Use **Commit suggestion** on each, or **Add suggestion to batch**.`,
+                comments,
+              });
+            } catch (err) {
+              core.warning(`Could not post fix suggestions on PR #${pull_number} (token may lack pull-requests:write on fork PR): ${err.message}`);
             }
