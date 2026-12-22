@@ -35,6 +35,8 @@ concurrency:
 jobs:
   trigger-jenkins-job:
     runs-on: ubuntu-latest
+    outputs:
+      jenkins_build_number: ${{ env.JENKINS_BUILD_NUMBER }}
     steps:
       - name: Get PR details
         if: ${{ github.event_name == 'issue_comment'}}
@@ -59,6 +61,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Trigger Jenkins Job
+        id: jenkins
         run: |
           repo="${{ inputs.repo }}"
           if [ -z "${repo}" ]; then
@@ -174,7 +177,9 @@ jobs:
 
   validate-bump:
     needs: trigger-jenkins-job
-    if: ${{ success() && github.event_name == 'pull_request_target' }}
+    # Runs even when the build failed: both merge-pr and bump-fix consume
+    # the is-bump output.
+    if: ${{ always() && !cancelled() && github.event_name == 'pull_request_target' }}
     runs-on: ubuntu-latest
     outputs:
       is-bump: ${{ steps.check.outputs.is-bump }}
@@ -218,10 +223,88 @@ jobs:
 
   merge-pr:
     needs: validate-bump
-    if: ${{ needs.validate-bump.outputs['is-bump'] == 'true' }}
+    if: ${{ needs.trigger-jenkins-job.result == 'success' && needs.validate-bump.outputs['is-bump'] == 'true' }}
     uses: ./.github/workflows/merge_pr.yml
     with:
       delete_branch: true
     secrets:
       MERGE_APP_ID: ${{ secrets.MERGE_APP_ID }}
       MERGE_APP_PRIVATE_KEY: ${{ secrets.MERGE_APP_PRIVATE_KEY }}
+
+  # Copilot-driven fix loop for failed bump PRs. Only fires for bump PRs
+  # (validated above) whose z/OS build failed, and only up to
+  # vars.BUMP_FIX_MAX_ATTEMPTS (default 3) times per PR; the attempt count is
+  # tracked with fix-attempt-N labels. The fix itself runs in the reusable
+  # bump_fix.yml workflow, so every port repo inherits this automatically
+  # through its build_and_test.yml shim.
+  bump-fix:
+    needs: [trigger-jenkins-job, validate-bump]
+    if: ${{ needs.trigger-jenkins-job.result == 'failure' && needs.validate-bump.outputs['is-bump'] == 'true' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Check fix attempt budget
+        id: attempts
+        uses: actions/github-script@v6
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const pr = context.payload.pull_request;
+            const max = parseInt(process.env.MAX_ATTEMPTS || '3', 10);
+            const { data: labels } = await github.rest.issues.listLabelsOnIssue({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: pr.number
+            });
+            const attempts = labels
+              .map(l => /^fix-attempt-(\d+)$/.exec(l.name))
+              .filter(Boolean)
+              .map(m => parseInt(m[1], 10));
+            const used = attempts.length ? Math.max(...attempts) : 0;
+            if (used >= max) {
+              core.notice(`Fix budget exhausted (${used}/${max}); leaving PR for a maintainer.`);
+              core.setOutput('proceed', 'false');
+              return;
+            }
+            await github.rest.issues.addLabels({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: pr.number,
+              labels: [`fix-attempt-${used + 1}`]
+            });
+            core.setOutput('proceed', 'true');
+            core.setOutput('attempt', String(used + 1));
+        env:
+          MAX_ATTEMPTS: ${{ vars.BUMP_FIX_MAX_ATTEMPTS || '3' }}
+
+      - name: Announce fix attempt
+        if: ${{ steps.attempts.outputs.proceed == 'true' }}
+        uses: actions/github-script@v6
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const pr = context.payload.pull_request;
+            const attempt = process.env.ATTEMPT;
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: pr.number,
+              body: `🤖 The z/OS build for this bump failed. Copilot fix attempt ${attempt} is starting: it will analyse the build log, patch the port, and verify with a rebuild on z/OS. Progress: [BumpFix run](${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId})`
+            });
+        env:
+          ATTEMPT: ${{ steps.attempts.outputs.attempt }}
+
+      - name: Run Copilot fix workflow
+        if: ${{ steps.attempts.outputs.proceed == 'true' }}
+        uses: ./.github/workflows/bump_fix.yml
+        with:
+          pr_number: ${{ github.event.pull_request.number }}
+          head_branch: ${{ github.event.pull_request.head.ref }}
+          jenkins_build_number: ${{ needs.trigger-jenkins-job.outputs.jenkins_build_number }}
+        secrets:
+          JENKINS_USER: ${{ secrets.JENKINS_USER }}
+          JENKINS_API_TOKEN: ${{ secrets.JENKINS_API_TOKEN }}
+          ZOS_SSH_KEY: ${{ secrets.ZOS_SSH_KEY }}
+          COPILOT_PAT: ${{ secrets.COPILOT_PAT }}

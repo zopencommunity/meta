@@ -15,7 +15,10 @@ BUMP_IN_REP=.github/workflows/bump.yml
 BANDT_IN_REP=.github/workflows/build_and_test.yml
 
 
-# If the file doesn't exist, add it
+# If the file doesn't exist, add it. The build_and_test shim is a generated
+# file owned by meta (it only calls back into meta's reusable workflow), so
+# existing copies are refreshed whenever the template changes (e.g. adding
+# the pull-requests: write permission the BumpFix job needs).
 if [ ! -f "$BUMP_IN_REP" ]; then
     echo "cp $BUMP_FILE $BUMP_IN_REP"
 
@@ -26,7 +29,7 @@ if [ ! -f "$BUMP_IN_REP" ]; then
     printf '%s\n\n' "$LINE" | cat - README.md > tmpfile && mv tmpfile README.md
 fi
 
-if [ ! -f "$BANDT_IN_REP" ]; then
+if [ ! -f "$BANDT_IN_REP" ] || ! cmp -s $BANDT_FILE "$BANDT_IN_REP"; then
     echo "cp $BANDT_FILE $BANDT_IN_REP"
 
     mkdir -p .github/workflows
