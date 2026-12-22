@@ -6,14 +6,9 @@ import sys
 from collections import defaultdict
 import matplotlib.pyplot as plt # Keep if still used for other outputs
 from matplotlib import rcParams # Keep if still used
-import matplotlib as mpl # Keep if still used
-import matplotlib.cm as cm # Keep if still used
 from github import Github
 import os
 import re # Ensure re is imported
-import subprocess # Keep if still used
-import shutil # Keep if still used
-from itertools import chain # Keep if still used
 rcParams.update({'figure.autolayout': True}) # Keep if still used
 import html # For escaping attribute values
 
