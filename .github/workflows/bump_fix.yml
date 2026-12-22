@@ -13,20 +13,16 @@ name: "BumpFix"
 #   1. Fetches the failed Jenkins build's console output (initial evidence).
 #   2. Checks out the PR head locally (the agent gets the entire code base).
 #   3. Runs tools/bump_fix_agent.py: a Copilot-powered agent that analyses the
-#      log, patches the port (buildenv/patches), and verifies by rebuilding on
-#      z/OS through the restricted SSH gateway (cicd/zos-gateway/).
-#   4. On success: pushes the fix to the PR branch; the normal BuildAndTest
-#      pipeline re-runs and (if green) auto-merges via the existing gate.
-#      On failure: posts a triage comment so a maintainer takes over.
+#      log, patches the port (buildenv/patches), and verifies by rebuilding
+#      on z/OS through the existing Jenkins PR-Build-Test job.
+#   4. On success: pushes the verified fix to the PR branch; the normal
+#      BuildAndTest pipeline re-runs and (if green) auto-merges via the
+#      existing gate. On failure: posts a triage comment so a maintainer
+#      takes over.
 #
-# Required org/repo secrets (beyond those BuildAndTest already needs):
-#   ZOS_SSH_KEY   private key for the restricted z/OS gateway user
-#   COPILOT_PAT   PAT of a Copilot-licensed account used for model requests
-# Required vars:
-#   ZOS_BUILD_HOST (and optional ZOS_BUILD_PORT, ZOS_BUILD_USER,
-#   BUMP_FIX_MODEL, BUMP_FIX_MAX_TOOL_CALLS)
-# If ZOS_SSH_KEY / ZOS_BUILD_HOST are absent, the agent still analyses and
-# patches from the Jenkins log, but cannot verify on z/OS itself.
+# No new infrastructure: reuses the same COPILOT_TOKEN secret the CodeQL
+# triage workflows use, and the same JENKINS_USER/JENKINS_API_TOKEN/
+# JENKINS_HOST_URL the BuildAndTest pipeline uses.
 
 on:
   workflow_call:
@@ -46,9 +42,7 @@ on:
         required: false
       JENKINS_API_TOKEN:
         required: false
-      ZOS_SSH_KEY:
-        required: false
-      COPILOT_PAT:
+      COPILOT_TOKEN:
         required: false
 
 permissions:
@@ -86,44 +80,16 @@ jobs:
             -o .bump-fix/initial-build.log \
             || echo "(Jenkins log unavailable)" > .bump-fix/initial-build.log
 
-      - name: Write z/OS gateway SSH key
-        if: ${{ secrets.ZOS_SSH_KEY != '' }}
-        env:
-          ZOS_SSH_KEY: ${{ secrets.ZOS_SSH_KEY }}
-        run: |
-          mkdir -p "$HOME/.ssh"
-          printf '%s\n' "$ZOS_SSH_KEY" > "$HOME/.ssh/zos_gateway_key"
-          chmod 600 "$HOME/.ssh/zos_gateway_key"
-
       - name: Run Copilot fix agent
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           PR_NUMBER: ${{ inputs.pr_number }}
           HEAD_BRANCH: ${{ inputs.head_branch }}
-          COPILOT_PAT: ${{ secrets.COPILOT_PAT }}
+          COPILOT_TOKEN: ${{ secrets.COPILOT_TOKEN }}
           COPILOT_MODEL: ${{ vars.BUMP_FIX_MODEL }}
           MAX_TOOL_CALLS: ${{ vars.BUMP_FIX_MAX_TOOL_CALLS }}
-          ZOS_HOST: ${{ vars.ZOS_BUILD_HOST }}
-          ZOS_PORT: ${{ vars.ZOS_BUILD_PORT }}
-          ZOS_USER: ${{ vars.ZOS_BUILD_USER }}
-          ZOS_SSH_KEY_PATH: ${{ format('{0}/.ssh/zos_gateway_key', env.HOME) }}
+          JENKINS_HOST_URL: ${{ vars.JENKINS_HOST_URL }}
+          JENKINS_USER: ${{ secrets.JENKINS_USER }}
+          JENKINS_API_TOKEN: ${{ secrets.JENKINS_API_TOKEN }}
         run: python3 tools/bump_fix_agent.py
-
-      - name: Push fix to PR branch
-        if: ${{ hashFiles('.bump-fix/push') != '' }}
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          HEAD_BRANCH: ${{ inputs.head_branch }}
-        run: |
-          git config user.name "zopen-bump-fix[bot]"
-          git config user.email "bump-fix@zopen.community"
-          git add -A
-          if git diff --cached --quiet; then
-            echo "Nothing to commit"
-            exit 0
-          fi
-          git commit \
-            -m "Fix bump build failure (Copilot)" \
-            -m "Analysis and fix produced by the BumpFix Copilot agent; see the PR comment for details. Validated by a z/OS rebuild if the gateway was available."
-          git push "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:${HEAD_BRANCH}"

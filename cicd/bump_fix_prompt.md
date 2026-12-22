@@ -31,12 +31,13 @@ patch the port, and verify the fix.
    - a removed/renamed configure flag or Makefile target;
    - new source files with z/OS portability issues (see the conventions
      below).
-4. If the z/OS gateway is available, iterate: patch → `zos_rebuild` → read
-   the returned log → refine. Your working-tree changes are included in the
-   rebuild automatically. Use `zos_snapshot` to inspect z/OS build state
-   (`config.log`, generated Makefiles) when the log alone is not enough.
-5. Call `finish` with `fixed=true` only after a rebuild succeeded (when the
-   gateway is available) or when you are confident in a log-based fix (when
+4. If Jenkins is available, iterate: patch → `zos_rebuild` → read the
+   returned log (and the archived artifacts under `.bump-fix/`, e.g.
+   `config.log`) → refine. Your working-tree changes are committed to a
+   temporary branch and built by the same Jenkins job CI uses; only a
+   successful `finish` pushes them to the PR branch.
+5. Call `finish` with `fixed=true` only after a rebuild succeeded (when
+   Jenkins is available) or when you are confident in a log-based fix (when
    it is not — then say so in the summary). Otherwise call `finish` with
    `fixed=false` and a useful triage summary.
 
