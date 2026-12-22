@@ -1269,6 +1269,13 @@ Option:
                         recompilation.
   --comp COMP           COMP may be xlclang, clang, go, java
                         python. The default is clang.
+  -d, --depspath PATH   PATH is a zopen package root directory (containing
+                        PKG/PKG for each package) to search for dependencies
+                        before the default zopen package path. May be
+                        specified more than once; the most recently specified
+                        PATH is searched first. Dependencies not found in any
+                        searched path are installed with zopen install into
+                        the default zopen package path.
   -e ENV_FILE           source ENV_FILE instead of buildenv to establish
                         build environment.
   -E, --editable        enable editing of the executable (adds -Wl,-bedit=yes to LDFLAGS).
@@ -1870,6 +1877,21 @@ _ad_pop()
   _ad_depth=$(( _ad_depth - 1 ))
 }
 
+# _ad_findDepdir
+# Sets _ad_depdir to the first <path>/<dep>/<dep> that exists across all
+# depsPath entries (-d paths first, then the default zopen path). If none
+# exists, _ad_depdir points into the first depsPath entry.
+_ad_findDepdir()
+{
+  _ad_depdir="${depsPath%%|*}/${_ad_depName}/${_ad_depName}"
+  for _ad_path in $(echo "${depsPath}" | tr '|' '\n'); do
+    if [ -d "${_ad_path}/${_ad_depName}/${_ad_depName}" ]; then
+      _ad_depdir="${_ad_path}/${_ad_depName}/${_ad_depName}"
+      return 0
+    fi
+  done
+}
+
 # addDep
 # Locates, installs if needed, and activates the environment for a single dependency.
 # Inputs: $1 - dep name, $2 - binOnly, $3 - libOnly
@@ -1949,7 +1971,7 @@ addDep()
   fi
   _addDep_visited="${_addDep_visited} ${_ad_depName}:${_ad_newMode}"
 
-  _ad_depdir="${depsPath%%|*}/${_ad_depName}/${_ad_depName}"
+  _ad_findDepdir
 
   if [ ! -d "${_ad_depdir}" ] || ${forceUpgradeDeps}; then
     if ${forceUpgradeDeps}; then
@@ -1960,6 +1982,7 @@ addDep()
     if ! runAndLog "PATH=\"${ZOPEN_OLD_PATH}\" ${MYDIR}/zopen-install --install-or-upgrade ${_ad_depName} -v -y"; then
       printError "zopen install command failed"
     fi
+    _ad_findDepdir
     if [ ! -d "${_ad_depdir}" ]; then
       printError "Dependency ${_ad_depName} not found after install"
     fi
