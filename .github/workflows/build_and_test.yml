@@ -214,7 +214,11 @@ jobs:
             });
 
             const email = commits.at(-1).commit.committer.email;
-            if (email !== "bump-action@github") {
+            // bump-action@github is the bump automation; bump-fix@zopen.community
+            // is the BumpFix Copilot agent whose fix commits may sit on top of
+            // the bump commits. Anything else is a human edit: no auto-merge.
+            const trustedCommitters = ["bump-action@github", "bump-fix@zopen.community"];
+            if (!trustedCommitters.includes(email)) {
               console.log(`⏭️  Skipping merge: PR #${pr.number} not created by bump automation (committer: ${email})`);
               core.setOutput('is-bump', 'false');
             } else {
@@ -222,8 +226,10 @@ jobs:
             }
 
   merge-pr:
-    needs: validate-bump
-    if: ${{ needs.trigger-jenkins-job.result == 'success' && needs.validate-bump.outputs['is-bump'] == 'true' }}
+    # trigger-jenkins-job must be a direct dependency for its result to be
+    # visible here; validate-bump runs even when the build failed.
+    needs: [trigger-jenkins-job, validate-bump]
+    if: ${{ always() && !cancelled() && needs.trigger-jenkins-job.result == 'success' && needs.validate-bump.outputs['is-bump'] == 'true' }}
     uses: ./.github/workflows/merge_pr.yml
     with:
       delete_branch: true
@@ -235,15 +241,21 @@ jobs:
   # (validated above) whose z/OS build failed, and only up to
   # vars.BUMP_FIX_MAX_ATTEMPTS (default 3) times per PR; the attempt count is
   # tracked with fix-attempt-N labels. The fix itself runs in the reusable
-  # bump_fix.yml workflow, so every port repo inherits this automatically
-  # through its build_and_test.yml shim.
-  bump-fix:
+  # bump_fix.yml workflow (which every port inherits through its
+  # build_and_test.yml shim). A reusable workflow cannot be called from a
+  # step, so the budget check is a preparation job whose output gates the
+  # job-level call below.
+  bump-fix-prep:
     needs: [trigger-jenkins-job, validate-bump]
-    if: ${{ needs.trigger-jenkins-job.result == 'failure' && needs.validate-bump.outputs['is-bump'] == 'true' }}
+    # !cancelled() is required: without it GitHub prepends success(), which
+    # would skip this job exactly when the build failed.
+    if: ${{ always() && !cancelled() && needs.trigger-jenkins-job.result == 'failure' && needs.validate-bump.outputs['is-bump'] == 'true' }}
     runs-on: ubuntu-latest
     permissions:
-      contents: read
       pull-requests: write
+    outputs:
+      proceed: ${{ steps.attempts.outputs.proceed }}
+      attempt: ${{ steps.attempts.outputs.attempt }}
     steps:
       - name: Check fix attempt budget
         id: attempts
@@ -296,14 +308,17 @@ jobs:
         env:
           ATTEMPT: ${{ steps.attempts.outputs.attempt }}
 
-      - name: Run Copilot fix workflow
-        if: ${{ steps.attempts.outputs.proceed == 'true' }}
-        uses: ./.github/workflows/bump_fix.yml
-        with:
-          pr_number: ${{ github.event.pull_request.number }}
-          head_branch: ${{ github.event.pull_request.head.ref }}
-          jenkins_build_number: ${{ needs.trigger-jenkins-job.outputs.jenkins_build_number }}
-        secrets:
-          JENKINS_USER: ${{ secrets.JENKINS_USER }}
-          JENKINS_API_TOKEN: ${{ secrets.JENKINS_API_TOKEN }}
-          COPILOT_TOKEN: ${{ secrets.COPILOT_TOKEN }}
+  bump-fix:
+    needs: bump-fix-prep
+    if: ${{ needs.bump-fix-prep.outputs.proceed == 'true' }}
+    uses: ./.github/workflows/bump_fix.yml
+    with:
+      pr_number: ${{ github.event.pull_request.number }}
+      head_branch: ${{ github.event.pull_request.head.ref }}
+      jenkins_build_number: ${{ needs.trigger-jenkins-job.outputs.jenkins_build_number }}
+    secrets:
+      JENKINS_USER: ${{ secrets.JENKINS_USER }}
+      JENKINS_API_TOKEN: ${{ secrets.JENKINS_API_TOKEN }}
+      COPILOT_TOKEN: ${{ secrets.COPILOT_TOKEN }}
+      MERGE_APP_ID: ${{ secrets.MERGE_APP_ID }}
+      MERGE_APP_PRIVATE_KEY: ${{ secrets.MERGE_APP_PRIVATE_KEY }}

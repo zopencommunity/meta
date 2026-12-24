@@ -1,30 +1,31 @@
 #!/usr/bin/env python3
 """Copilot agent that fixes failed bump-PR builds for zopen ports.
 
-Runs on a GitHub Actions runner (started by .github/workflows/bump_fix.yml,
-which is inherited by every port repo through build_and_test.yml).  The agent
-brain is GitHub Copilot's chat-completions API (same COPILOT_TOKEN secret the
-CodeQL triage workflows use); the hands are:
+Started by .github/workflows/bump_fix.yml (inherited by every port repo
+through build_and_test.yml).  The agent brain is GitHub Copilot's
+chat-completions API (same COPILOT_TOKEN secret the CodeQL triage workflows
+use); the hands are:
 
-  run_command    arbitrary shell in the checked-out PR workspace (the entire
-                 code base is available locally)
-  zos_rebuild    commit the working tree to a temporary branch, rebuild it on
-                 z/OS through the existing Jenkins PR-Build-Test job (same
-                 JENKINS_USER/JENKINS_API_TOKEN/JENKINS_HOST_URL the normal
-                 pipeline uses), and return the full build log plus the
-                 archived artifacts (config.log etc.) as a local zip
-  finish         stop the loop; report fixed/not-fixed with a summary
+  run_command   shell in the port checkout, run with a scrubbed environment
+                (no tokens visible to model-generated commands)
+  zos_rebuild   commit the working tree to a temporary branch, rebuild it on
+                z/OS through the existing Jenkins PR-Build-Test job, and
+                return the build log plus the archived artifacts
+                (config.log etc.)
+  finish        stop the loop; report fixed/not-fixed with a summary
 
-On success the verified temporary-branch commit is pushed to the PR branch;
-the normal BuildAndTest pipeline then re-validates (and auto-merges through
-the existing gate).  The LLM never pushes itself: this script does, as part
-of tool execution.
+The model can only edit files and read results.  Pushing, commenting and all
+credential use stay in this trusted script (which itself comes from a pinned
+meta checkout, never from the PR): on a successful, *verified* finish the
+script pushes the fix to the PR branch with the merge app token, which
+re-triggers the normal BuildAndTest pipeline and its auto-merge gate.
 
 Environment:
-  GITHUB_REPOSITORY, GITHUB_TOKEN, PR_NUMBER, HEAD_BRANCH
+  GITHUB_REPOSITORY, PR_NUMBER, HEAD_BRANCH
+  PUSH_TOKEN (merge app token; falls back to GITHUB_TOKEN)
   COPILOT_TOKEN (existing Copilot secret, as used by the CodeQL workflows)
   COPILOT_MODEL (default gpt-4.1)
-  MAX_TOOL_CALLS (default 40)
+  MAX_TOOL_CALLS (default 40; also bounds model turns)
   JENKINS_HOST_URL, JENKINS_USER, JENKINS_API_TOKEN
 
 The Copilot token exchange is the same one editors use:
@@ -34,8 +35,10 @@ The Copilot token exchange is the same one editors use:
 
 from __future__ import annotations
 
+import base64
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -56,23 +59,15 @@ LOG_DIR = Path(".bump-fix")
 JENKINS_POLL = 15
 OUTPUT_LIMIT = 24000
 
-
-def run(cmd: list[str], timeout: int = 300, stdin: bytes = None):
-    """Run a command; return truncated combined output and exit code."""
-    try:
-        proc = subprocess.run(
-            cmd,
-            cwd=WORKSPACE,
-            input=stdin,
-            timeout=timeout,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-        )
-        out = proc.stdout.decode(errors="replace")
-        code = proc.returncode
-    except subprocess.TimeoutExpired:
-        return f"(command timed out after {timeout}s)", -1
-    return _truncate(out), code
+# Environment variables never exposed to model-generated run_command calls.
+SECRET_ENV_KEYS = {
+    "GITHUB_TOKEN",
+    "PUSH_TOKEN",
+    "COPILOT_TOKEN",
+    "JENKINS_USER",
+    "JENKINS_API_TOKEN",
+    "JENKINS_HOST_URL",
+}
 
 
 def _truncate(out: str) -> str:
@@ -84,6 +79,54 @@ def _truncate(out: str) -> str:
             + out[-OUTPUT_LIMIT // 2 :]
         )
     return out
+
+
+def run(cmd: list[str], timeout: int = 300, scrub_env: bool = False):
+    """Run a command in the port workspace; return (output, exit code).
+
+    scrub_env strips all credential-carrying variables, for model-generated
+    commands.
+    """
+    env = os.environ
+    if scrub_env:
+        env = {
+            k: v
+            for k, v in os.environ.items()
+            if k in ("PATH", "HOME", "LANG", "LC_ALL", "TERM", "TMPDIR")
+        }
+    try:
+        proc = subprocess.run(
+            cmd,
+            cwd=WORKSPACE,
+            timeout=timeout,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+        )
+        return _truncate(proc.stdout.decode(errors="replace")), proc.returncode
+    except subprocess.TimeoutExpired:
+        return f"(command timed out after {timeout}s)", -1
+
+
+def http_json(url: str, token: str, data=None, extra_headers=None):
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "User-Agent": "zopen-bump-fix",
+        "Accept": "application/json",
+    }
+    if extra_headers:
+        headers.update(extra_headers)
+    body = None
+    if data is not None:
+        body = json.dumps(data).encode()
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=body, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=600) as resp:
+            return json.loads(resp.read().decode())
+    except urllib.error.HTTPError as e:
+        detail = e.read().decode(errors="replace")[:2000]
+        raise RuntimeError(f"HTTP {e.code} from {url}: {detail}") from e
 
 
 class CopilotClient:
@@ -136,36 +179,14 @@ class CopilotClient:
                 print(f"[bump-fix] model call failed, retrying: {e}", file=sys.stderr)
                 time.sleep(5 * (attempt + 1))
                 self.token = None  # force token refresh
-
-
-def http_json(url: str, token: str, data=None, extra_headers=None):
-    headers = {
-        "Authorization": f"Bearer {token}",
-        "User-Agent": "zopen-bump-fix",
-        "Accept": "application/json",
-    }
-    if extra_headers:
-        headers.update(extra_headers)
-    body = None
-    if data is not None:
-        body = json.dumps(data).encode()
-        headers["Content-Type"] = "application/json"
-    req = urllib.request.Request(url, data=body, headers=headers)
-    try:
-        with urllib.request.urlopen(req, timeout=600) as resp:
-            return json.loads(resp.read().decode())
-    except urllib.error.HTTPError as e:
-        detail = e.read().decode(errors="replace")[:2000]
-        raise RuntimeError(f"HTTP {e.code} from {url}: {detail}") from e
+        raise RuntimeError("unreachable")  # explicit: loop always returns or raises
 
 
 def load_prompt() -> str:
+    # The prompt lives next to this script's repo (meta), not the port.
     prompt = Path(__file__).resolve().parent.parent / "cicd" / "bump_fix_prompt.md"
     text = prompt.read_text(encoding="utf-8", errors="replace")
-    # Drop YAML front matter if present.
-    import re
-
-    return re.sub(r"\A---\n.*?\n---\n", "", text, flags=re.S)
+    return re.sub(r"\A---\n.*?\n---\n", "", text, flags=re.S)  # drop front matter
 
 
 def github_post_comment(body: str):
@@ -207,37 +228,26 @@ class JenkinsZos:
         self.token = os.environ.get("JENKINS_API_TOKEN", "")
         self.available = bool(self.host and self.user and self.token)
         if not self.available:
-            print("[bump-fix] Jenkins credentials not set; z/OS rebuild disabled", file=sys.stderr)
+            print(
+                "[bump-fix] Jenkins credentials not set; z/OS rebuild disabled",
+                file=sys.stderr,
+            )
+
+    def _auth(self):
+        basic = base64.b64encode(f"{self.user}:{self.token}".encode()).decode()
+        return {"Authorization": f"Basic {basic}", "User-Agent": "Mozilla/5.0"}
 
     def _get(self, path: str, raw: bool = False):
-        import base64
-
-        auth = base64.b64encode(f"{self.user}:{self.token}".encode()).decode()
-        req = urllib.request.Request(
-            self.host + path,
-            headers={
-                "Authorization": f"Basic {auth}",
-                "User-Agent": "Mozilla/5.0",
-            },
-        )
+        req = urllib.request.Request(self.host + path, headers=self._auth())
         with urllib.request.urlopen(req, timeout=120) as resp:
             data = resp.read()
             return data if raw else json.loads(data.decode())
 
-    def _post(self, path: str, fields: dict):
-        import base64
-
-        auth = base64.b64encode(f"{self.user}:{self.token}".encode()).decode()
+    def _post(self, path: str, fields: dict) -> str:
         body = urllib.parse.urlencode(fields).encode()
-        req = urllib.request.Request(
-            self.host + path,
-            data=body,
-            headers={
-                "Authorization": f"Basic {auth}",
-                "User-Agent": "Mozilla/5.0",
-                "Content-Type": "application/x-www-form-urlencoded",
-            },
-        )
+        headers = self._auth()
+        headers["Content-Type"] = "application/x-www-form-urlencoded"
+        req = urllib.request.Request(self.host + path, data=body, headers=headers)
         with urllib.request.urlopen(req, timeout=120) as resp:
             return resp.headers.get("Location", "")
 
@@ -245,9 +255,7 @@ class JenkinsZos:
         """Trigger a build of <branch> and wait; return (log, exit code)."""
         if not self.available:
             return "Jenkins not configured for this run.", 1
-        cause = urllib.parse.quote(
-            f"bump-fix verification build: {repo_url} @ {branch}"
-        )
+        cause = urllib.parse.quote(f"bump-fix verification build: {repo_url} @ {branch}")
         location = self._post(
             f"/job/{self.JOB}/buildWithParameters?token=jenkinstest&cause={cause}",
             {"PORT_GITHUB_REPO": repo_url, "PORT_BRANCH": branch},
@@ -261,24 +269,27 @@ class JenkinsZos:
         deadline = time.time() + 1800
         while time.time() < deadline:
             try:
-                item = self._get(f"{queue_url.split(self.host, 1)[1]}/api/json")
+                item = self._get(queue_url.split(self.host, 1)[1] + "/api/json")
                 number = (item.get("executable") or {}).get("number")
                 if number:
                     break
-            except Exception:
-                pass
+            except (urllib.error.URLError, json.JSONDecodeError, OSError) as e:
+                # Transient queue API failures are retried until the deadline.
+                print(f"[bump-fix] queue poll failed, retrying: {e}", file=sys.stderr)
             time.sleep(JENKINS_POLL)
         if not number:
             return "Jenkins build never left the queue.", 1
         print(f"[bump-fix] Jenkins build #{number} running", file=sys.stderr)
 
+        info = {}
         while time.time() < deadline:
             try:
                 info = self._get(f"/job/{self.JOB}/{number}/api/json")
                 if info.get("building") is not True:
                     break
-            except Exception:
-                pass
+            except (urllib.error.URLError, json.JSONDecodeError, OSError) as e:
+                # Transient build API failures are retried until the deadline.
+                print(f"[bump-fix] build poll failed, retrying: {e}", file=sys.stderr)
             time.sleep(JENKINS_POLL)
         else:
             return f"Jenkins build #{number} timed out.", 1
@@ -287,7 +298,7 @@ class JenkinsZos:
             log = self._get(f"/job/{self.JOB}/{number}/consoleText", raw=True).decode(
                 errors="replace"
             )
-        except Exception as e:
+        except (urllib.error.URLError, OSError) as e:
             log = f"(could not fetch console output: {e})"
 
         # Archived artifacts (config.log, build logs, test.status) if any.
@@ -301,7 +312,7 @@ class JenkinsZos:
             artifacts.mkdir(parents=True, exist_ok=True)
             zipfile.ZipFile(io.BytesIO(zip_bytes)).extractall(artifacts)
             note = f"\nArchived build artifacts extracted to {artifacts}/ (config.log etc.)."
-        except Exception:
+        except (urllib.error.URLError, OSError, zipfile.BadZipFile):
             note = "\n(No archived artifacts available for this build.)"
 
         result = info.get("result", "UNKNOWN")
@@ -314,13 +325,13 @@ class JenkinsZos:
 
 
 class Git:
-    """Local git operations; pushes use the workflow's GITHUB_TOKEN."""
+    """Local git operations; pushes use the merge app token when available."""
 
     def __init__(self):
         self.repo = os.environ.get("GITHUB_REPOSITORY", "")
-        self.token = os.environ.get("GITHUB_TOKEN", "")
+        self.token = os.environ.get("PUSH_TOKEN") or os.environ.get("GITHUB_TOKEN", "")
         self.head_branch = os.environ.get("HEAD_BRANCH", "")
-        self.verified_branch = None
+        self.verified_commit = None  # commit that a Jenkins build passed
 
     def _url(self):
         return f"https://x-access-token:{self.token}@github.com/{self.repo}.git"
@@ -329,39 +340,60 @@ class Git:
         out, code = run(["git", "status", "--porcelain"])
         return code == 0 and bool(out.strip())
 
-    def push_verification_branch(self) -> tuple[str, int]:
-        """Commit the working tree to a temp branch and push it (no PR, so the
-        pipeline is not re-triggered). Returns branch name."""
-        if not self.working_tree_dirty():
-            return "Working tree is clean; nothing to verify. Edit files first.", 1
-        branch = f"bump-fix/pr{os.environ.get('PR_NUMBER', 'x')}-{int(time.time())}"
+    def _setup_identity(self):
         for cmd in (
             ["git", "config", "user.name", "zopen-bump-fix[bot]"],
             ["git", "config", "user.email", "bump-fix@zopen.community"],
+        ):
+            run(cmd)
+
+    def commit_working_tree(self) -> tuple[str, int]:
+        """Commit the working tree to a fresh temp branch and push it.
+
+        Stays on the new branch, so later edits refine the same fix (a later
+        rebuild starts from this commit, not from the original failure).
+        The temp branch has no PR attached, so the pipeline is not re-run.
+        """
+        branch = f"bump-fix/pr{os.environ.get('PR_NUMBER', 'x')}-{int(time.time())}"
+        self._setup_identity()
+        for cmd in (
             ["git", "checkout", "-b", branch],
             ["git", "add", "-A"],
-            ["git", "commit", "-m", f"bump-fix verification snapshot"],
+            [
+                "git",
+                "commit",
+                "-m",
+                "bump-fix verification snapshot",
+                "-m",
+                "Copilot agent working-tree snapshot for z/OS rebuild verification",
+            ],
             ["git", "push", self._url(), f"HEAD:{branch}"],
         ):
             out, code = run(cmd)
             if code != 0:
-                run(["git", "checkout", self.head_branch])
                 return f"git step failed ({' '.join(cmd[:3])}): {out}", code
-        self.verified_branch = branch
-        run(["git", "checkout", self.head_branch])  # keep editing the PR branch
         return branch, 0
 
+    def head_commit(self) -> str:
+        out, code = run(["git", "rev-parse", "HEAD"])
+        return out.strip() if code == 0 else ""
+
+    def is_verified(self) -> bool:
+        """True when HEAD is exactly the commit a Jenkins build passed, with
+        no further working-tree edits."""
+        if not self.verified_commit:
+            return False
+        if self.head_commit() != self.verified_commit:
+            return False
+        return not self.working_tree_dirty()
+
     def push_to_pr_branch(self) -> tuple[str, int]:
-        """Push the verified commit onto the PR branch (this re-triggers the
-        normal BuildAndTest pipeline, which gates the auto-merge)."""
-        if not self.verified_branch:
-            return "No verified branch to push.", 1
-        out, code = run(
-            ["git", "push", self._url(), f"{self.verified_branch}:{self.head_branch}"]
-        )
+        """Push HEAD onto the PR branch; this re-triggers the normal
+        BuildAndTest pipeline, which gates the auto-merge."""
+        out, code = run(["git", "push", self._url(), f"HEAD:{self.head_branch}"])
         if code != 0:
             return f"push to PR branch failed: {out}", code
-        return f"Pushed {self.verified_branch} to {self.head_branch}.", 0
+        return f"Pushed fix to {self.head_branch}.", 0
 
 
 TOOLS = [
@@ -370,9 +402,10 @@ TOOLS = [
         "function": {
             "name": "run_command",
             "description": (
-                "Run a shell command in the checked-out PR workspace (the full "
-                "port source tree). Use it to inspect files, search the code "
-                "base, apply edits and read the z/OS logs under .bump-fix/."
+                "Run a shell command in the checked-out port workspace (the "
+                "full source tree). Use it to inspect files, search the code "
+                "base, apply edits and read the z/OS logs under .bump-fix/. "
+                "Commands run without credentials."
             ),
             "parameters": {
                 "type": "object",
@@ -396,8 +429,9 @@ TOOLS = [
                 "job the CI pipeline uses. Returns the build result, the "
                 "console log tail, and archived artifacts (config.log etc.) "
                 "under .bump-fix/. Each call takes minutes; batch your edits "
-                "before calling. Call this before finish when Jenkins is "
-                "available."
+                "before calling. You stay on the snapshot branch afterwards, "
+                "so further edits build on the same fix. Call this (and get a "
+                "SUCCESS) before finish when Jenkins is available."
             ),
             "parameters": {"type": "object", "properties": {}},
         },
@@ -408,10 +442,11 @@ TOOLS = [
             "name": "finish",
             "description": (
                 "End the fix attempt. fixed=true means the working tree "
-                "contains a complete fix (verified by zos_rebuild when Jenkins "
-                "is available); it will be pushed to the PR branch and the "
-                "normal pipeline will re-validate. fixed=false means giving "
-                "up; the summary becomes a triage comment for maintainers."
+                "contains a complete fix, verified by a successful zos_rebuild "
+                "when Jenkins is available; it will be pushed to the PR branch "
+                "and the normal pipeline will re-validate. fixed=false means "
+                "giving up; the summary becomes a triage comment for "
+                "maintainers."
             ),
             "parameters": {
                 "type": "object",
@@ -437,6 +472,14 @@ def main() -> int:
         print("[bump-fix] COPILOT_TOKEN not set; nothing to do", file=sys.stderr)
         return 1
 
+    # Keep scratch data (logs, artifacts) out of every commit and patch.
+    (Path(".git") / "info").mkdir(parents=True, exist_ok=True)
+    exclude = Path(".git") / "info" / "exclude"
+    existing = exclude.read_text() if exclude.exists() else ""
+    if ".bump-fix" not in existing:
+        with exclude.open("a") as fh:
+            fh.write("\n.bump-fix/\n")
+
     jenkins = JenkinsZos()
     git = Git()
     repo_url = f"https://github.com/{git.repo}.git"
@@ -447,7 +490,8 @@ def main() -> int:
         else "No Jenkins log was available."
     )
     zos_note = (
-        "Jenkins is available: verify fixes with zos_rebuild before finishing."
+        "Jenkins is available: you MUST verify the fix with zos_rebuild "
+        "(SUCCESS) before calling finish(fixed=true)."
         if jenkins.available
         else "Jenkins is NOT available: analyse from the log, patch, and say "
         "plainly that the fix is unverified on z/OS."
@@ -466,12 +510,15 @@ def main() -> int:
     ]
 
     client = CopilotClient(pat)
-    tool_calls_used = 0
+    # One budget for everything: tool calls and tool-less model turns alike,
+    # so a model that keeps replying with prose cannot loop until the job
+    # timeout.
+    budget = 0
     result = None
-    verify_note = ""
 
-    while tool_calls_used < MAX_TOOL_CALLS:
+    while budget < MAX_TOOL_CALLS:
         message = client.chat(messages, TOOLS)
+        budget += 1
         calls = message.get("tool_calls") or []
         if not calls:
             content = message.get("content") or "(no content)"
@@ -492,27 +539,39 @@ def main() -> int:
             }
         )
         for call in calls:
-            tool_calls_used += 1
+            budget += 1
             name = call["function"]["name"]
+            raw_args = call["function"].get("arguments")
+            if raw_args is None:  # tolerate non-standard "args" field
+                raw_args = call["function"].get("args", "{}")
             try:
-                args = json.loads(call["function"]["args"] or "{}")
+                args = json.loads(raw_args or "{}")
             except json.JSONDecodeError:
                 args = {}
-            print(
-                f"[bump-fix] tool {tool_calls_used}/{MAX_TOOL_CALLS}: {name} {args}",
-                file=sys.stderr,
-            )
+            print(f"[bump-fix] step {budget}/{MAX_TOOL_CALLS}: {name} {args}", file=sys.stderr)
 
             if name == "run_command":
-                output, _ = run(["bash", "-c", args.get("command", "true")])
+                # Scrubbed environment: model-generated commands never see
+                # tokens or Jenkins credentials.
+                output, _ = run(
+                    ["bash", "-c", args.get("command", "true")], scrub_env=True
+                )
             elif name == "zos_rebuild":
-                branch, code = git.push_verification_branch()
-                if code != 0:
-                    output = branch
+                if not git.working_tree_dirty():
+                    output = (
+                        "Working tree is clean; nothing new to verify. Edit "
+                        "files first (or finish if a previous rebuild already "
+                        "passed)."
+                    )
                 else:
-                    output, code = jenkins.build(repo_url, branch)
-                    if code == 0:
-                        verify_note = f"Verified by Jenkins build of {branch}."
+                    branch, code = git.commit_working_tree()
+                    if code != 0:
+                        output = branch
+                    else:
+                        output, code = jenkins.build(repo_url, branch)
+                        if code == 0:
+                            git.verified_commit = git.head_commit()
+                            output += "\nThis snapshot is now verified."
             elif name == "finish":
                 result = args
                 output = "ok"
@@ -526,13 +585,15 @@ def main() -> int:
                     "content": output[:OUTPUT_LIMIT],
                 }
             )
+            if result is not None or budget >= MAX_TOOL_CALLS:
+                break
 
         if result is not None:
             break
     else:
         result = {
             "fixed": False,
-            "summary": "The fix agent ran out of its tool-call budget before finishing.",
+            "summary": "The fix agent ran out of its budget before finishing.",
         }
 
     fixed = bool(result.get("fixed"))
@@ -540,14 +601,39 @@ def main() -> int:
     print(f"[bump-fix] finished: fixed={fixed}\n{summary}", file=sys.stderr)
 
     if fixed:
-        if git.verified_branch:
-            push_out, push_code = git.push_to_pr_branch()
-            print(f"[bump-fix] push: {push_out}", file=sys.stderr)
-            if push_code != 0:
+        if jenkins.available:
+            if git.is_verified():
+                push_out, push_code = git.push_to_pr_branch()
+                print(f"[bump-fix] push: {push_out}", file=sys.stderr)
+                if push_code != 0:
+                    fixed = False
+                    summary += f"\n\nPush to the PR branch failed: {push_out}"
+            else:
+                # Never publish an unverified fix when verification was
+                # possible: the last rebuild either failed or the tree was
+                # edited after it.
                 fixed = False
-                summary += f"\n\nPush to the PR branch failed: {push_out}"
-        else:
-            summary += "\n\nNote: the fix was not verified on z/OS in this run."
+                summary += (
+                    "\n\nNot pushed: the fix was not verified by a successful "
+                    "z/OS rebuild of the current tree (call zos_rebuild and "
+                    "wait for SUCCESS before finishing)."
+                )
+        elif git.working_tree_dirty() or git.verified_commit:
+            # Log-only mode: commit and push the unverified fix so a human and
+            # the pipeline can evaluate it; the summary says it is unverified.
+            if git.working_tree_dirty():
+                branch, code = git.commit_working_tree()
+                if code != 0:
+                    fixed = False
+                    summary += f"\n\nCommit failed: {branch}"
+            if fixed:
+                push_out, push_code = git.push_to_pr_branch()
+                print(f"[bump-fix] push: {push_out}", file=sys.stderr)
+                if push_code != 0:
+                    fixed = False
+                    summary += f"\n\nPush to the PR branch failed: {push_out}"
+                else:
+                    summary += "\n\nNote: pushed WITHOUT z/OS verification (Jenkins unavailable in this run)."
 
     badge = "✅" if fixed else "❌"
     comment = (

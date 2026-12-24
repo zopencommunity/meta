@@ -6,9 +6,13 @@
 # Assumes you've cloned this repo (meta) down and are running this script from the repo root like so: ./tools/add_workflows.sh
 # This will use YAML files present in ./data/*.yml
 
+# Resolve the templates relative to this script: under multi-gitter the
+# working directory is the target port repo, not meta.
+MYDIR="$(cd "$(dirname "$0")" && pwd)"
+
 # The file that should be added to the repo
-BUMP_FILE=./data/bump.yml
-BANDT_FILE=./data/build_and_test.yml
+BUMP_FILE="$MYDIR/../data/bump.yml"
+BANDT_FILE="$MYDIR/../data/build_and_test.yml"
 
 # Relative from any repo's root
 BUMP_IN_REP=.github/workflows/bump.yml
