@@ -251,13 +251,18 @@ jobs:
         if: steps.download.outcome == 'success'
         run: |
           # alerts.json was written by codeql_alert_triage.py, which already validated owner and name.
-          python3 -c "import json; d = json.load(open('/tmp/codeql/alerts.json')); print('repo=' + d['repo'])" >> "$GITHUB_OUTPUT"
+          # If it is missing, no repo output is set and the steps below are skipped.
+          if [ -f /tmp/codeql/alerts.json ]; then
+            python3 -c "import json; d = json.load(open('/tmp/codeql/alerts.json')); print('repo=' + d['repo'])" >> "$GITHUB_OUTPUT"
+          else
+            echo "No alerts.json in the fix data; nothing to fix."
+          fi
 
       # Least privilege: a token limited to the target repo (zopencommunity/meta). On forks there is no app,
       # and github.token can write to the fork itself.
       - name: Generate GitHub App Token
         id: app-token
-        if: steps.download.outcome == 'success' && env.HAS_CODEQL_APP == 'true'
+        if: steps.target.outputs.repo != '' && env.HAS_CODEQL_APP == 'true'
         uses: actions/create-github-app-token@v2
         with:
           app-id: ${{ secrets.CODEQL_APP_ID }}
@@ -268,7 +273,7 @@ jobs:
           permission-pull-requests: write
 
       - name: Open draft pull request
-        if: steps.download.outcome == 'success'
+        if: steps.target.outputs.repo != ''
         env:
           GITHUB_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
           CODEQL_TRIAGE_ORG: ${{ github.repository_owner }}

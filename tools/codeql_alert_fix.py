@@ -132,7 +132,9 @@ def main() -> int:
     skipped: list[int] = []
     for path, items in sorted(by_path.items()):
         quoted = urllib.parse.quote(path)
-        res, err = github_request(f"repos/{owner}/{repo}/contents/{quoted}?ref={urllib.parse.quote(base, safe='/')}", token)
+        # Read at the SHA the fix branch is created from, so a push to the base branch in between
+        # cannot make the content and the branch disagree.
+        res, err = github_request(f"repos/{owner}/{repo}/contents/{quoted}?ref={base_sha}", token)
         try:
             if err or not isinstance(res, dict) or res.get("encoding") != "base64":
                 raise ValueError(err or "unexpected response")
@@ -165,9 +167,13 @@ def main() -> int:
     committed: list[dict] = []
     # One commit per alert. Bottom-up within a file, so a commit never shifts the lines of the next one.
     for path, content, blob_sha, items in plan:
+        lowest_committed = float("inf")  # first line of the lowest fix committed so far in this file
         for item in sorted(items, key=lambda i: i["start_line"], reverse=True):
+            if item["end_line"] >= lowest_committed:  # overlaps a fix committed just before it
+                skipped.append(item["number"])
+                continue
             content, applied, not_applied = apply_replacements(content, [item])
-            if not applied:  # overlaps an alert committed just before it
+            if not applied:
                 skipped += not_applied
                 continue
             res, err = github_request(f"repos/{owner}/{repo}/contents/{urllib.parse.quote(path)}", token, "PUT", {
@@ -180,6 +186,7 @@ def main() -> int:
                 sys.stderr.write(f"Error: cannot commit {path} to {branch}: {err}\n")
                 return 1
             blob_sha = res["content"]["sha"]
+            lowest_committed = item["start_line"]
             committed.append(item)
 
     if not committed:
