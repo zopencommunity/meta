@@ -57,7 +57,10 @@ addCleanupTrapCmd(){
   script=""
   trap > "${tmpscriptfile}" 2>&1 && script=$(cat "${tmpscriptfile}")
   rm -f "${tmpscriptfile}"
-  if [ -z "${script}" ]; then
+  # Bash subshells inherit the parent's trap listing, unlike z/OS sh where
+  # trap output is empty in a subshell. Use BASHPID when available to detect
+  # a Bash subshell and start with a fresh cleanup queue.
+  if { [ -n "${BASHPID:-}" ] && [ "${BASHPID}" != "$$" ]; } || [ -z "${script}" ]; then
     ZOPEN_CLEANUP_CMDS=""
   fi
   if [ -n "${ZOPEN_CLEANUP_CMDS}" ]; then
@@ -75,8 +78,8 @@ addCleanupTrapCmd(){
         sigcmd=$(echo "${trapcmd}" | zossed "s/trap -- \"\(.*\)\" ${trappedSignal}.*/\1/")
         [ "${sigcmd}" = "${trapcmd}" ] && continue
         case ";${sigcmd};" in
-          *";cleanupFunction;"*) printf "%s" "${sigcmd}" ;;
-          *) printf "%s;cleanupFunction" "${sigcmd}" ;;
+          (*";cleanupFunction;"*) printf "%s" "${sigcmd}" ;;
+          (*) printf "%s;cleanupFunction" "${sigcmd}" ;;
         esac
         break
       done
