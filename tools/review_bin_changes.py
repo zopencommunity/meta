@@ -318,7 +318,7 @@ def main() -> int:
     findings: list[dict] = []
     try:
         if not os.environ.get("COPILOT_GITHUB_TOKEN"):
-            raise RuntimeError("COPILOT_TOKEN secret is not configured")
+            raise RuntimeError("COPILOT_GITHUB_TOKEN/COPILOT_TOKEN secret is not configured")
         raw = ask_copilot(prompt, args.model)
         summary, findings = validate_review(raw, set(reviewed))
     except (RuntimeError, ValueError, subprocess.SubprocessError, OSError) as exc:
