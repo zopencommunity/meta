@@ -77,16 +77,27 @@ addCleanupTrapCmd(){
   for trappedSignal in "EXIT" "INT" "TERM" "QUIT" "HUP"; do
     newtrapcmd=""
     if [ -n "${script}" ]; then
-      newtrapcmd=$(echo "${script}" | while read trapcmd; do
-        sigcmd=$(echo "${trapcmd}" | zossed "s/trap -- \"\(.*\)\" ${trappedSignal}.*/\1/")
-        [ "${sigcmd}" = "${trapcmd}" ] && continue
-        case ";${sigcmd};" in
-          (*";cleanupFunction;"*) printf "%s" "${sigcmd}" ;;
-          (*) printf "%s;cleanupFunction" "${sigcmd}" ;;
+      sigcmd=$(echo "${script}" | while IFS= read -r trapcmd; do
+        case "${trapcmd}" in
+          (*" ${trappedSignal}"|*" SIG${trappedSignal}") ;;
+          (*) continue ;;
         esac
+        handler=$(echo "${trapcmd}" | zossed -n 's/^trap -- "\(.*\)" .*$/\1/p')
+        if [ -z "${handler}" ]; then
+          handler=$(echo "${trapcmd}" | zossed -n "s/^trap -- '\(.*\)' .*$/\1/p")
+        fi
+        if [ -n "${handler}" ]; then
+          printf "%s" "${handler}"
+        fi
         break
       done
       )
+      if [ -n "${sigcmd}" ]; then
+        case ";${sigcmd};" in
+          (*";cleanupFunction;"*) newtrapcmd="${sigcmd}" ;;
+          (*) newtrapcmd="${sigcmd};cleanupFunction" ;;
+        esac
+      fi
     fi
     [ -z "${newtrapcmd}" ] && newtrapcmd="cleanupFunction"
     trap -- "${newtrapcmd}" "${trappedSignal}"
@@ -115,6 +126,23 @@ cleanupOnExit()
 
 cleanupFunction()
 {
+  # Never execute an inherited parent queue from a subshell that has not
+  # taken ownership of it (e.g. printError called before any registration).
+  currentOwner="${BASHPID:-$$}"
+  if [ "${currentOwner}" != "${ZOPEN_CLEANUP_OWNER:-}" ]; then
+    return 0
+  fi
+  # z/OS sh keeps $$ unchanged in subshells but resets traps. An empty trap
+  # table therefore identifies an unregistered subshell.
+  if [ -z "${BASHPID:-}" ]; then
+    cleanupTrapFile="${zopen_tmp_dir:-/tmp}/clean.$$.tmp"
+    trap > "${cleanupTrapFile}" 2>&1
+    if [ ! -s "${cleanupTrapFile}" ]; then
+      rm -f "${cleanupTrapFile}"
+      return 0
+    fi
+    rm -f "${cleanupTrapFile}"
+  fi
   if [ -n "${ZOPEN_CLEANUP_CMDS}" ]; then
     cleanupCmds="${ZOPEN_CLEANUP_CMDS}"
     ZOPEN_CLEANUP_CMDS=""
