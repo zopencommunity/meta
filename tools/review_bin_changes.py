@@ -162,7 +162,9 @@ def validate_review(raw: dict, allowed_paths: set[str]) -> tuple[str, list[dict]
     findings: list[dict] = []
     seen: set[tuple] = set()
     items = raw.get("findings")
-    for item in items if isinstance(items, list) else []:
+    if not isinstance(items, list):
+        raise ValueError("model reply is missing a findings list")
+    for item in items:
         if not isinstance(item, dict) or len(findings) >= MAX_FINDINGS:
             continue
         path = item.get("path")
@@ -203,10 +205,16 @@ def render_report(
     summary: str,
     notes: list[str],
     error: str = "",
+    skipped: bool = False,
 ) -> str:
     lines = ["## Copilot review: `bin/` changes", ""]
     if error:
         lines += ["🔴 Copilot review could not be completed for this run.", "", f"> {_md(error)}", ""]
+        return "\n".join(lines)
+    if skipped:
+        lines += ["### ⚪ Review skipped", ""]
+        for note in notes:
+            lines += [f"> ⚠️ {_md(note)}", ""]
         return "\n".join(lines)
 
     if findings:
@@ -273,7 +281,13 @@ def main() -> int:
     diff_text, reviewed, _omitted, notes = build_diff(bin_files)
     if not reviewed:
         report_path.write_text(
-            render_report([], [], "", notes + ["No reviewable text diff found in changed bin/ files."]),
+            render_report(
+                [],
+                [],
+                "",
+                notes + ["No reviewable text diff found in changed bin/ files."],
+                skipped=True,
+            ),
             encoding="utf-8",
         )
         if args.github_output:
