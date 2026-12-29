@@ -147,8 +147,12 @@ def ask_copilot(prompt: str, model: str | None) -> dict:
     command = [os.environ.get("COPILOT_BIN", "copilot"), "-s", "--no-color", "--available-tools"]
     if model:
         command += ["--model", model]
+    try:
+        timeout = int(os.environ.get("COPILOT_TIMEOUT", "900"))
+    except ValueError:
+        timeout = 900
     with tempfile.TemporaryDirectory() as empty:
-        result = subprocess.run(command, input=prompt, capture_output=True, text=True, timeout=900, cwd=empty)
+        result = subprocess.run(command, input=prompt, capture_output=True, text=True, timeout=timeout, cwd=empty)
     if result.returncode != 0:
         raise RuntimeError(f"copilot exited {result.returncode}: {result.stderr.strip()[-800:]}")
     return parse_json_reply(result.stdout)
@@ -256,6 +260,10 @@ def main() -> int:
     parser.add_argument("--output", required=True, help="Markdown report output path")
     parser.add_argument("--github-output", help="Append has_bin_changes/files_reviewed/report_ready to this GITHUB_OUTPUT file")
     parser.add_argument("--model", default=os.environ.get("BIN_REVIEW_MODEL") or None, help="Copilot model override")
+    parser.add_argument(
+        "--files-json",
+        help="Read PR file objects from a local JSON file instead of the GitHub API (offline testing)",
+    )
     args = parser.parse_args()
 
     if not re.match(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", args.repo or ""):
@@ -266,14 +274,25 @@ def main() -> int:
         return 2
 
     token = os.environ.get("GITHUB_TOKEN", "")
-    if not token:
-        sys.stderr.write("Error: GITHUB_TOKEN is required to read PR files\n")
-        return 2
+    if args.files_json:
+        try:
+            loaded = json.loads(Path(args.files_json).read_text(encoding="utf-8"))
+        except (OSError, ValueError) as error:
+            sys.stderr.write(f"Error: could not read --files-json: {error}\n")
+            return 2
+        files = loaded.get("files") if isinstance(loaded, dict) else loaded
+        if not isinstance(files, list):
+            sys.stderr.write("Error: --files-json must contain a list of PR file objects\n")
+            return 2
+        files = [item for item in files if isinstance(item, dict)]
+    else:
+        if not token:
+            sys.stderr.write("Error: GITHUB_TOKEN is required to read PR files\n")
+            return 2
+        files = get_pr_files(args.repo, args.pr, token)
 
     report_path = Path(args.output)
     report_path.parent.mkdir(parents=True, exist_ok=True)
-
-    files = get_pr_files(args.repo, args.pr, token)
     bin_files = [f for f in files if isinstance(f.get("filename"), str) and f["filename"].startswith("bin/")]
     if not bin_files:
         if args.github_output:
