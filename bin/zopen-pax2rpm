@@ -389,7 +389,11 @@ _ALLFILES=$(mktemp)
 _CFGFILES=$(mktemp)
 _DOCFILES=$(mktemp)
 _EMPTYDIRS=$(mktemp)
-trap 'rm -f "$_ALLFILES" "$_CFGFILES" "$_DOCFILES" "$_EMPTYDIRS" "$_FILELIST.plain"' EXIT HUP INT TERM QUIT
+_cleanup_filelist_temps() {
+    rm -f "$_ALLFILES" "$_CFGFILES" "$_DOCFILES" "$_EMPTYDIRS" "$_FILELIST.plain"
+}
+trap '_cleanup_filelist_temps' EXIT
+trap '_cleanup_filelist_temps; exit 1' HUP INT TERM QUIT
 
 find "${_BR}" \( -type f -o -type l \) -not -name '*.la' -print | sed "s|^${_BR}||" | sort > "$_ALLFILES"
 
