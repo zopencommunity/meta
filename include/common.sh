@@ -10,6 +10,7 @@ zopenInitialize()
   
   # Create the cleanup pipeline and exit handler
   ZOPEN_CLEANUP_CMDS=""
+  ZOPEN_CLEANUP_OWNER="${BASHPID:-$$}"
   trap "cleanupFunction" EXIT INT TERM QUIT HUP
   
   # Temporary files
@@ -58,10 +59,12 @@ addCleanupTrapCmd(){
   trap > "${tmpscriptfile}" 2>&1 && script=$(cat "${tmpscriptfile}")
   rm -f "${tmpscriptfile}"
   # Bash subshells inherit the parent's trap listing, unlike z/OS sh where
-  # trap output is empty in a subshell. Use BASHPID when available to detect
-  # a Bash subshell and start with a fresh cleanup queue.
-  if { [ -n "${BASHPID:-}" ] && [ "${BASHPID}" != "$$" ]; } || [ -z "${script}" ]; then
+  # trap output is empty in a subshell. Reset the cleanup queue only when the
+  # owning process changed (or traps were reset), not on every registration.
+  currentOwner="${BASHPID:-$$}"
+  if [ "${currentOwner}" != "${ZOPEN_CLEANUP_OWNER:-}" ] || [ -z "${script}" ]; then
     ZOPEN_CLEANUP_CMDS=""
+    ZOPEN_CLEANUP_OWNER="${currentOwner}"
   fi
   if [ -n "${ZOPEN_CLEANUP_CMDS}" ]; then
     ZOPEN_CLEANUP_CMDS="${ZOPEN_CLEANUP_CMDS};${newcmd}"
