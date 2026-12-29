@@ -1,8 +1,9 @@
 # Reviews changed bin/** files with GitHub Copilot using the Copilot token secret.
 #
 # Built-in Copilot code review excludes **/bin/**/* by default. This workflow
-# fills that gap: it runs trusted tools from the PR base commit, reads only the
-# PR file patches through the GitHub API, and posts/updates one sticky comment.
+# fills that gap: it runs trusted tools from the PR base commit, reads PR
+# patches and full-file context through the GitHub API, and posts a PR review
+# with inline comments on changed lines.
 # It never checks out or executes code from the pull request.
 name: "Bin Copilot Review"
 
@@ -58,10 +59,11 @@ jobs:
             --repo "$REPO" \
             --pr "$PR_NUMBER" \
             --output /tmp/bin-review.md \
+            --json-output /tmp/bin-review.json \
             --github-output "$GITHUB_OUTPUT" \
             ${REVIEW_MODEL:+--model "$REVIEW_MODEL"}
 
-      - name: Post, update, or remove PR comment
+      - name: Post, update, or remove PR review
         if: steps.review.outputs.has_bin_changes != ''
         uses: actions/github-script@v7
         env:
@@ -73,34 +75,112 @@ jobs:
             const fs = require('fs');
             const marker = '<!-- bin-copilot-review -->';
             const { owner, repo } = context.repo;
-            const issue_number = parseInt(process.env.PR_NUMBER, 10);
+            const pull_number = parseInt(process.env.PR_NUMBER, 10);
+
+            const sanitize = (value) => String(value || '')
+              .replace(/&/g, '&amp;')
+              .replace(/</g, '&lt;')
+              .replace(/>/g, '&gt;')
+              .replace(/@/g, '@\u200b')
+              .replace(/`/g, "'");
+
+            // Remove the old sticky issue-comment format if it exists.
             const comments = await github.paginate(github.rest.issues.listComments, {
               owner,
               repo,
-              issue_number,
+              issue_number: pull_number,
               per_page: 100,
             });
-            const existing = comments.find(
-              (comment) => comment.user && comment.user.login === 'github-actions[bot]' && comment.body.includes(marker)
-            );
-            if (process.env.HAS_BIN_CHANGES !== 'true') {
-              if (existing) {
-                await github.rest.issues.deleteComment({ owner, repo, comment_id: existing.id });
+            for (const comment of comments) {
+              if (comment.user && comment.user.login === 'github-actions[bot]' && comment.body.includes(marker)) {
+                await github.rest.issues.deleteComment({ owner, repo, comment_id: comment.id });
               }
+            }
+
+            // Remove previous bin review reviews for this PR so a rerun replaces them.
+            const reviews = await github.paginate(github.rest.pulls.listReviews, {
+              owner,
+              repo,
+              pull_number,
+              per_page: 100,
+            });
+            for (const review of reviews) {
+              if (
+                review.user &&
+                review.user.login === 'github-actions[bot]' &&
+                typeof review.body === 'string' &&
+                review.body.includes(marker)
+              ) {
+                try {
+                  await github.rest.pulls.deleteReview({
+                    owner,
+                    repo,
+                    pull_number,
+                    review_id: review.id,
+                  });
+                } catch (error) {
+                  core.warning(`Could not remove previous bin review ${review.id}: ${error.message}`);
+                }
+              }
+            }
+
+            if (process.env.HAS_BIN_CHANGES !== 'true' || process.env.REPORT_READY !== 'true') {
               return;
             }
-            if (process.env.REPORT_READY !== 'true') {
-              return;
-            }
+
             let body = fs.readFileSync('/tmp/bin-review.md', 'utf8');
             const MAX_LEN = 60000;
             if (body.length > MAX_LEN) {
               const runUrl = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`;
               body = body.substring(0, MAX_LEN - 500) + `\n\n... *(truncated, [view the workflow run](${runUrl}))*`;
             }
-            const fullBody = `${marker}\n${body}`;
-            if (existing) {
-              await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body: fullBody });
-            } else {
-              await github.rest.issues.createComment({ owner, repo, issue_number, body: fullBody });
+
+            let data = null;
+            if (fs.existsSync('/tmp/bin-review.json')) {
+              data = JSON.parse(fs.readFileSync('/tmp/bin-review.json', 'utf8'));
+            }
+            const inlineComments = [];
+            if (data && Array.isArray(data.findings)) {
+              for (const finding of data.findings) {
+                if (
+                  finding &&
+                  finding.inline &&
+                  Number.isInteger(finding.line) &&
+                  finding.line > 0 &&
+                  typeof finding.path === 'string'
+                ) {
+                  const title = finding.title ? `**${sanitize(finding.title)}** — ` : '';
+                  inlineComments.push({
+                    path: finding.path,
+                    line: finding.line,
+                    side: 'RIGHT',
+                    body: `${marker}\n${title}${sanitize(finding.comment)}`,
+                  });
+                }
+              }
+            }
+
+            const review = {
+              owner,
+              repo,
+              pull_number,
+              event: 'COMMENT',
+              body: `${marker}\n${body}`,
+            };
+            if (data && typeof data.head_sha === 'string' && data.head_sha) {
+              review.commit_id = data.head_sha;
+            }
+            if (inlineComments.length) {
+              review.comments = inlineComments;
+            }
+            try {
+              await github.rest.pulls.createReview(review);
+            } catch (error) {
+              if (inlineComments.length) {
+                core.warning(`Inline review comments failed; retrying without them: ${error.message}`);
+                delete review.comments;
+                await github.rest.pulls.createReview(review);
+              } else {
+                throw error;
+              }
             }

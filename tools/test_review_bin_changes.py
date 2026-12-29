@@ -56,6 +56,10 @@ class ReviewBinChangesTests(unittest.TestCase):
         self.assertEqual(len(findings), 1)
         self.assertEqual(findings[0]["path"], "bin/x")
 
+    def test_anchorable_lines(self) -> None:
+        patch = "@@ -1,2 +1,3 @@\n-old\n+new\n context\n+added\n"
+        self.assertEqual(review.anchorable_lines(patch), {1, 2, 3})
+
     def test_render_report_skipped_is_not_clean(self) -> None:
         report = review.render_report(
             [], [], "", ["No reviewable text diff found in changed bin/ files."], skipped=True
@@ -82,18 +86,27 @@ class ReviewBinChangesTests(unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
+            marker_file = tmp_path / "requested-once"
             fake_copilot = tmp_path / "copilot"
             fake_copilot.write_text(
                 "#!/bin/sh\n"
                 "cat >/dev/null\n"
+                f"if [ ! -f '{marker_file}' ]; then\n"
+                f"  : > '{marker_file}'\n"
+                "  cat <<'JSON'\n"
+                '{"action":"request_context","requests":[{"path":"include/common.sh","reason":"shared helpers"}]}\n'
+                "JSON\n"
+                "  exit 0\n"
+                "fi\n"
                 "cat <<'JSON'\n"
-                '{"summary":"Mock review","findings":[{"path":"bin/zopen-clean","line":1,'
-                '"severity":"medium","comment":"Mock finding"}]}\n'
+                '{"action":"final","summary":"Mock review","findings":[{"path":"bin/zopen-clean","line":1,'
+                '"severity":"medium","title":"Mock title","comment":"Mock finding"}]}\n'
                 "JSON\n",
                 encoding="utf-8",
             )
             fake_copilot.chmod(fake_copilot.stat().st_mode | stat.S_IXUSR)
             report = tmp_path / "report.md"
+            json_output = tmp_path / "review.json"
             github_output = tmp_path / "github_output"
             env = os.environ.copy()
             env.update(
@@ -116,8 +129,12 @@ class ReviewBinChangesTests(unittest.TestCase):
                     str(files_json),
                     "--output",
                     str(report),
+                    "--json-output",
+                    str(json_output),
                     "--github-output",
                     str(github_output),
+                    "--context-dir",
+                    str(repo_root),
                 ],
                 capture_output=True,
                 text=True,
@@ -127,10 +144,17 @@ class ReviewBinChangesTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             report_text = report.read_text(encoding="utf-8")
             self.assertIn("Mock finding", report_text)
+            self.assertIn("Mock title", report_text)
             self.assertIn("Changes recommended", report_text)
+            self.assertIn("What changed in this PR", report_text)
             outputs = github_output.read_text(encoding="utf-8")
             self.assertIn("has_bin_changes=true", outputs)
             self.assertIn("files_reviewed=1", outputs)
+            data = json.loads(json_output.read_text(encoding="utf-8"))
+            self.assertEqual(data["summary"], "Mock review")
+            self.assertEqual(len(data["findings"]), 1)
+            self.assertTrue(data["findings"][0]["inline"])
+            self.assertIn("include/common.sh", data["context_files"])
 
 
 if __name__ == "__main__":
