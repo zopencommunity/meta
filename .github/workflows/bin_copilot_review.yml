@@ -1,4 +1,4 @@
-# Reviews changed bin/** files with GitHub Copilot using COPILOT_TOKEN.
+# Reviews changed bin/** files with GitHub Copilot using the Copilot token secret.
 #
 # Built-in Copilot code review excludes **/bin/**/* by default. This workflow
 # fills that gap: it runs trusted tools from the PR base commit, reads only the
@@ -50,7 +50,7 @@ jobs:
         id: review
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_TOKEN }}
+          COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN || secrets.COPILOT_TOKEN }}
           PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr_number }}
           REPO: ${{ github.repository }}
           REVIEW_MODEL: ${{ vars.BIN_REVIEW_MODEL }}
