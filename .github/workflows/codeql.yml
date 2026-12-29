@@ -329,11 +329,17 @@ jobs:
           COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN || secrets.COPILOT_TOKEN }}
         run: |
           # If Copilot is unavailable the script marks every alert "needs review" instead of failing.
+          # tools_ref can point at a revision that predates --suggestions-json; pass it only when the
+          # checked-out script supports it, otherwise argument parsing would fail and skip the report.
+          SUGGESTIONS_ARG=()
+          if grep -q -- '--suggestions-json' triage-tools/tools/codeql_alert_actions.py; then
+            SUGGESTIONS_ARG=(--suggestions-json /tmp/codeql/suggestions.json)
+          fi
           python3 triage-tools/tools/codeql_alert_actions.py \
             --facts /tmp/codeql/triage_facts.md \
             --alerts-json /tmp/codeql/alerts.json \
             --report /tmp/codeql/triage_report.md \
-            --suggestions-json /tmp/codeql/suggestions.json
+            "${SUGGESTIONS_ARG[@]}"
           cat /tmp/codeql/triage_report.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Comment on the pull request
