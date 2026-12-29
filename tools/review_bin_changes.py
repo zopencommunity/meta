@@ -126,8 +126,10 @@ def build_diff(file_records: list[dict]) -> tuple[str, list[str], list[str], lis
         reviewed.append(path)
         used += len(chunk)
 
-    if len(omitted) > 1:
-        notes.append(f"{len(omitted)} bin/ file(s) were omitted from the review.")
+    if omitted:
+        shown = ", ".join(f"`{path}`" for path in omitted[:10])
+        more = f" (+{len(omitted) - 10} more)" if len(omitted) > 10 else ""
+        notes.append(f"{len(omitted)} bin/ file(s) were omitted from the review: {shown}{more}.")
     return "\n".join(chunks), reviewed, omitted, notes
 
 
@@ -184,6 +186,8 @@ def validate_review(raw: dict, allowed_paths: set[str]) -> tuple[str, list[dict]
             continue
         seen.add(key)
         findings.append({"path": path, "line": line, "severity": severity, "comment": comment})
+    if items and not findings:
+        raise ValueError("model reply contained findings but none were valid")
     return summary, findings
 
 
@@ -250,7 +254,7 @@ def main() -> int:
     parser.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", ""), help="owner/repo")
     parser.add_argument("--pr", type=int, default=int(os.environ.get("PR_NUMBER", "0") or "0"), help="PR number")
     parser.add_argument("--output", required=True, help="Markdown report output path")
-    parser.add_argument("--github-output", help="Append has_changes/files_reviewed to this GITHUB_OUTPUT file")
+    parser.add_argument("--github-output", help="Append has_bin_changes/files_reviewed/report_ready to this GITHUB_OUTPUT file")
     parser.add_argument("--model", default=os.environ.get("BIN_REVIEW_MODEL") or None, help="Copilot model override")
     args = parser.parse_args()
 
@@ -274,7 +278,7 @@ def main() -> int:
     if not bin_files:
         if args.github_output:
             with open(args.github_output, "a", encoding="utf-8") as handle:
-                handle.write("has_changes=false\nfiles_reviewed=0\n")
+                handle.write("has_bin_changes=false\nfiles_reviewed=0\nreport_ready=false\n")
         print("No bin/ files changed in this PR.")
         return 0
 
@@ -292,7 +296,7 @@ def main() -> int:
         )
         if args.github_output:
             with open(args.github_output, "a", encoding="utf-8") as handle:
-                handle.write("has_changes=true\nfiles_reviewed=0\n")
+                handle.write("has_bin_changes=true\nfiles_reviewed=0\nreport_ready=true\n")
         return 0
 
     instructions = ""
@@ -313,6 +317,8 @@ def main() -> int:
     summary = ""
     findings: list[dict] = []
     try:
+        if not os.environ.get("COPILOT_GITHUB_TOKEN"):
+            raise RuntimeError("COPILOT_TOKEN secret is not configured")
         raw = ask_copilot(prompt, args.model)
         summary, findings = validate_review(raw, set(reviewed))
     except (RuntimeError, ValueError, subprocess.SubprocessError, OSError) as exc:
@@ -323,7 +329,7 @@ def main() -> int:
     report_path.write_text(render_report(reviewed, findings, summary, notes, error), encoding="utf-8")
     if args.github_output:
         with open(args.github_output, "a", encoding="utf-8") as handle:
-            handle.write(f"has_changes=true\nfiles_reviewed={len(reviewed)}\n")
+            handle.write(f"has_bin_changes=true\nfiles_reviewed={len(reviewed)}\nreport_ready=true\n")
     print(f"Wrote bin/ review for {len(reviewed)} file(s) to {report_path}")
     return 0
 
