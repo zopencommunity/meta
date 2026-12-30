@@ -2,7 +2,7 @@
 # posts it to the Digest discussion category.
 #
 # The draft job only reads public data and writes the digest to the job summary.
-# GitHub Copilot groups the merged PRs using the COPILOT_TOKEN secret: a token
+# GitHub Copilot groups the merged PRs using the COPILOT_TOKEN_ZOPEN secret: a token
 # from a user with a Copilot seat that can make Copilot requests (the
 # workflow's GITHUB_TOKEN cannot use Copilot). Without it, or if Copilot fails,
 # the digest lists the merged PRs per repository instead.
@@ -55,8 +55,8 @@ jobs:
         id: draft
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_TOKEN }}
-          DIGEST_AI: ${{ secrets.COPILOT_TOKEN != '' && 'copilot' || 'none' }}
+          COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_TOKEN_ZOPEN }}
+          DIGEST_AI: ${{ secrets.COPILOT_TOKEN_ZOPEN != '' && 'copilot' || 'none' }}
           DIGEST_MODEL: ${{ vars.DIGEST_MODEL }}
           MONTH: ${{ inputs.month }}
           THROUGH: ${{ inputs.through }}
