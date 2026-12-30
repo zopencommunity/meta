@@ -205,15 +205,43 @@ def parse_json_reply(text: str) -> dict:
     return data
 
 
-def ask_copilot(prompt: str, model: str | None) -> dict:
-    command = [os.environ.get("COPILOT_BIN", "copilot"), "-s", "--no-color", "--available-tools"]
-    if model:
-        command += ["--model", model]
-    with tempfile.TemporaryDirectory() as empty:
+MODEL_PATTERNS = (
+    re.compile(r'"(?:selected_?[Mm]odel|model)"\s*:\s*"([A-Za-z0-9][A-Za-z0-9._:/-]{1,80})"'),
+    re.compile(r"\bmodel(?:\s+(?:name|id))?\s*[:=]\s*\"?([A-Za-z0-9][A-Za-z0-9._:/-]{1,80})"),
+)
+
+
+def detect_model(log_dir: str) -> str:
+    """Best-effort: find the model the CLI reported in its log files."""
+    counts: dict[str, int] = {}
+    for path in sorted(Path(log_dir).rglob("*")):
+        if not path.is_file():
+            continue
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for pattern in MODEL_PATTERNS:
+            for name in pattern.findall(text):
+                counts[name] = counts.get(name, 0) + 1
+    return max(counts, key=counts.get) if counts else ""
+
+
+def ask_copilot(prompt: str, model: str | None) -> tuple[dict, str]:
+    """Run the Copilot CLI; returns (parsed reply, model name or '' if unknown)."""
+    with tempfile.TemporaryDirectory() as empty, tempfile.TemporaryDirectory() as log_dir:
+        command = [
+            os.environ.get("COPILOT_BIN", "copilot"),
+            "-s", "--no-color", "--available-tools",
+            "--log-dir", log_dir, "--log-level", "info",
+        ]
+        if model:
+            command += ["--model", model]
         result = subprocess.run(command, input=prompt, capture_output=True, text=True, timeout=900, cwd=empty)
+        used = model or detect_model(log_dir)
     if result.returncode != 0:
         raise RuntimeError(f"copilot exited {result.returncode}: {result.stderr.strip()[-800:]}")
-    return parse_json_reply(result.stdout)
+    return parse_json_reply(result.stdout), used
 
 
 def clean_text(value: object, limit: int) -> str:
@@ -386,11 +414,13 @@ def main() -> int:
 
     error = ""
     summary = ""
+    used_model = ""
     findings: list[dict] = []
     try:
         if not os.environ.get("COPILOT_GITHUB_TOKEN"):
             raise RuntimeError("COPILOT_GITHUB_TOKEN/COPILOT_TOKEN secret is not configured")
-        raw = ask_copilot(prompt, args.model)
+        raw, used_model = ask_copilot(prompt, args.model)
+        print(f"Copilot model used: {used_model or 'not reported by the CLI'}")
         summary, findings = validate_review(raw, set(reviewed))
     except (RuntimeError, ValueError, subprocess.SubprocessError, OSError) as exc:
         sys.stderr.write(f"Copilot bin review failed: {exc}\n")
@@ -400,10 +430,10 @@ def main() -> int:
     inline, body_only = split_findings(findings, bin_files, anchor=bool(comments_path))
     if comments_path:
         comments_path.write_text(json.dumps([inline_comment(f) for f in inline]), encoding="utf-8")
-    report_path.write_text(
-        render_report(reviewed, body_only, summary, notes, error, inline_count=len(inline)),
-        encoding="utf-8",
-    )
+    report = render_report(reviewed, body_only, summary, notes, error, inline_count=len(inline))
+    if used_model and not error:
+        report += f"\n<sub>Model: `{_md(used_model)}`</sub>\n"
+    report_path.write_text(report, encoding="utf-8")
     ready = "true"
     if get_head_sha(args.repo, args.pr, token) != head_sha:
         ready = "false"

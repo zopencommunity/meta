@@ -1,3 +1,4 @@
+import tempfile
 import unittest
 
 import review_bin_changes as r
@@ -12,6 +13,13 @@ class ReviewBinChangesTest(unittest.TestCase):
     def test_diff_right_lines_ignores_trailing_empty_and_markers(self):
         self.assertEqual(r.diff_right_lines("@@ -1 +1 @@\n-old\n+new\n"), {1})
         self.assertEqual(r.diff_right_lines("@@ -1 +1 @@\n-old\n+new\n\\ No newline at end of file\n"), {1})
+
+    def test_detect_model(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(r.detect_model(d), "")
+            with open(d + "/a.log", "w") as fh:
+                fh.write('x\n{"model": "gpt-x.1"}\nUsing model: gpt-x.1\n')
+            self.assertEqual(r.detect_model(d), "gpt-x.1")
 
     def test_get_head_sha(self):
         sha = "a" * 40
