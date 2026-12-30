@@ -1,4 +1,0 @@
-# gh-aw generated lock files contain 40-hex pinned action commit SHAs
-# that the secret scanner can flag as token-shaped content.
-- paths:
-    - ".github/workflows/*.lock.yml"
