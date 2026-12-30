@@ -1,5 +1,5 @@
-# gh-aw-metadata: {"schema_version":"v4","frontmatter_hash":"e14f83098c3a6aaa13f67ae336d1ddd1b9c1d484cf352efd39908b8f45c78b54","body_hash":"4fdbca4680a4081cebbdf311b7716b70673ecc7f194f57a72ffc4caf0bea5409","compiler_version":"v0.92.0","strict":true,"agent_id":"copilot","agent_model":"gpt-4.1","engine_versions":{"copilot":"1.0.96"}}
-# gh-aw-manifest: {"version":1,"secrets":["COPILOT_GITHUB_TOKEN","GH_AW_DEFAULT_OTLP_ENDPOINT","GH_AW_DEFAULT_OTLP_HEADERS","GH_AW_GITHUB_MCP_SERVER_TOKEN","GH_AW_GITHUB_TOKEN","GITHUB_TOKEN"],"actions":[{"repo":"actions/checkout","sha":"3d3c42e5aac5ba805825da76410c181273ba90b1","version":"v7.0.1"},{"repo":"actions/download-artifact","sha":"9000827ccba6bdab643e8b6fd33ac0654aef8333","version":"v8.0.2"},{"repo":"actions/github-script","sha":"3a2844b7e9c422d3c10d287c895573f7108da1b3","version":"v9.0.0"},{"repo":"actions/setup-node","sha":"949feb2413d6458794dcd2491c4babbbce0c15c1","version":"v7.1.0"},{"repo":"actions/upload-artifact","sha":"cf430e030ddbb5b0abf93d22962f4752f3646cd9","version":"v7.0.2"},{"repo":"github/gh-aw-actions/setup","sha":"458b269006dcf88e3b5496b6fbecabe4b9a0f954","version":"v0.92.0"}],"containers":[{"image":"ghcr.io/github/gh-aw-firewall/agent:0.28.57","digest":"sha256:a9861b2fad1d29c586bbbf98840a61056e30e2720d8d9ec2c0def9049566bd8a","pinned_image":"ghcr.io/github/gh-aw-firewall/agent:0.28.57@sha256:a9861b2fad1d29c586bbbf98840a61056e30e2720d8d9ec2c0def9049566bd8a"},{"image":"ghcr.io/github/gh-aw-firewall/api-proxy:0.28.57","digest":"sha256:f2925ff32dc972a5d8b90a7785b6ca68052efd2575fe896556ac457e22e86dcc","pinned_image":"ghcr.io/github/gh-aw-firewall/api-proxy:0.28.57@sha256:f2925ff32dc972a5d8b90a7785b6ca68052efd2575fe896556ac457e22e86dcc"},{"image":"ghcr.io/github/gh-aw-firewall/squid:0.28.57","digest":"sha256:be808c16b535ebabd070eebe086fe6bffd5bb86b2e5fe8e5cdad30068eb9c0ac","pinned_image":"ghcr.io/github/gh-aw-firewall/squid:0.28.57@sha256:be808c16b535ebabd070eebe086fe6bffd5bb86b2e5fe8e5cdad30068eb9c0ac"},{"image":"ghcr.io/github/gh-aw-mcpg:v0.4.31","digest":"sha256:dbec0f2ddef6adf83b7764019323096e3e5cc0f3886255f6320555b7fe2a7caf","pinned_image":"ghcr.io/github/gh-aw-mcpg:v0.4.31@sha256:dbec0f2ddef6adf83b7764019323096e3e5cc0f3886255f6320555b7fe2a7caf"},{"image":"ghcr.io/github/gh-aw-node","digest":"sha256:11c2c544876cdbaffefe0f7f1283b74838c209654b4934a78e23ed11f750490f","pinned_image":"ghcr.io/github/gh-aw-node@sha256:11c2c544876cdbaffefe0f7f1283b74838c209654b4934a78e23ed11f750490f"}],"has_pull_request":true,"mcp_servers":[{"name":"safeoutputs","tools":["create_pull_request_review_comment","missing_data","missing_tool","noop","report_incomplete","resolve_pull_request_review_thread","submit_pull_request_review"]}],"threat_detection":{"mode":"enabled"}}
+# gh-aw-metadata: {"schema_version":"v4","frontmatter_hash":"856ebccee7ab695b63de8788c7640c7e7b51a988350922cdc85041fe80d9c617","body_hash":"4f333f78d5d780a8a3970b44f7883b248a80e0d388c0ecaabe4977fee58a8b52","compiler_version":"v0.92.0","strict":true,"agent_id":"copilot","agent_model":"gpt-4.1","engine_versions":{"copilot":"1.0.96"}}
+# gh-aw-manifest: {"version":1,"secrets":["COPILOT_GITHUB_TOKEN","GH_AW_DEFAULT_OTLP_ENDPOINT","GH_AW_DEFAULT_OTLP_HEADERS","GH_AW_GITHUB_MCP_SERVER_TOKEN","GH_AW_GITHUB_TOKEN","GITHUB_TOKEN"],"actions":[{"repo":"actions/checkout","sha":"3d3c42e5aac5ba805825da76410c181273ba90b1","version":"v7.0.1"},{"repo":"actions/download-artifact","sha":"9000827ccba6bdab643e8b6fd33ac0654aef8333","version":"v8.0.2"},{"repo":"actions/github-script","sha":"3a2844b7e9c422d3c10d287c895573f7108da1b3","version":"v9.0.0"},{"repo":"actions/setup-node","sha":"949feb2413d6458794dcd2491c4babbbce0c15c1","version":"v7.1.0"},{"repo":"actions/upload-artifact","sha":"cf430e030ddbb5b0abf93d22962f4752f3646cd9","version":"v7.0.2"},{"repo":"github/gh-aw-actions/setup","sha":"458b269006dcf88e3b5496b6fbecabe4b9a0f954","version":"v0.92.0"}],"containers":[{"image":"ghcr.io/github/gh-aw-firewall/agent:0.28.57","digest":"sha256:a9861b2fad1d29c586bbbf98840a61056e30e2720d8d9ec2c0def9049566bd8a","pinned_image":"ghcr.io/github/gh-aw-firewall/agent:0.28.57@sha256:a9861b2fad1d29c586bbbf98840a61056e30e2720d8d9ec2c0def9049566bd8a"},{"image":"ghcr.io/github/gh-aw-firewall/api-proxy:0.28.57","digest":"sha256:f2925ff32dc972a5d8b90a7785b6ca68052efd2575fe896556ac457e22e86dcc","pinned_image":"ghcr.io/github/gh-aw-firewall/api-proxy:0.28.57@sha256:f2925ff32dc972a5d8b90a7785b6ca68052efd2575fe896556ac457e22e86dcc"},{"image":"ghcr.io/github/gh-aw-firewall/squid:0.28.57","digest":"sha256:be808c16b535ebabd070eebe086fe6bffd5bb86b2e5fe8e5cdad30068eb9c0ac","pinned_image":"ghcr.io/github/gh-aw-firewall/squid:0.28.57@sha256:be808c16b535ebabd070eebe086fe6bffd5bb86b2e5fe8e5cdad30068eb9c0ac"},{"image":"ghcr.io/github/gh-aw-mcpg:v0.4.31","digest":"sha256:dbec0f2ddef6adf83b7764019323096e3e5cc0f3886255f6320555b7fe2a7caf","pinned_image":"ghcr.io/github/gh-aw-mcpg:v0.4.31@sha256:dbec0f2ddef6adf83b7764019323096e3e5cc0f3886255f6320555b7fe2a7caf"},{"image":"ghcr.io/github/gh-aw-node","digest":"sha256:11c2c544876cdbaffefe0f7f1283b74838c209654b4934a78e23ed11f750490f","pinned_image":"ghcr.io/github/gh-aw-node@sha256:11c2c544876cdbaffefe0f7f1283b74838c209654b4934a78e23ed11f750490f"}],"has_pull_request":true,"mcp_servers":[{"name":"safeoutputs","tools":["missing_data","missing_tool","noop","publish_bin_review","report_incomplete"]}],"threat_detection":{"mode":"enabled"}}
 # This file was automatically generated by gh-aw (v0.92.0). DO NOT EDIT. To debug this workflow, load the skill at https://github.com/github/gh-aw/blob/main/debug.md
 #
 #    ___                   _   _
@@ -25,9 +25,10 @@
 #
 # Reviews changed bin/** files with GitHub Copilot and posts one PR review with
 # inline comments. Built-in Copilot code review excludes bin/** by default, so
-# this workflow fills that gap using pre-fetched PR data and gh-aw safe outputs.
-# Maintainers can also dispatch it manually with a PR number to review fork PRs
-# or clean up stale bin review threads via the API without checking out PR code.
+# this workflow fills that gap using API-fetched PR data and a validated
+# safe-output publisher. Maintainers can dispatch it manually with a PR number,
+# head SHA, and base SHA to review fork PRs or clean up stale bin review threads
+# without checking out PR code.
 #
 # Secrets used:
 #   - COPILOT_GITHUB_TOKEN
@@ -54,6 +55,9 @@
 
 name: "Bin Copilot review"
 on:
+  # permissions: # Permissions applied to pre-activation job
+  # contents: read
+  # pull-requests: read
   pull_request:
     types:
       - opened
@@ -61,22 +65,40 @@ on:
       - reopened
       - ready_for_review
   # steps: # Steps injected into pre-activation job
-  # - id: check
+  # - env:
+  # EXPECTED_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.inputs.base_sha }}
+  # EXPECTED_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.inputs.head_sha }}
+  # PR_NUMBER: ${{ github.event.pull_request.number || github.event.inputs.pr_number }}
+  # id: check
   # name: Check whether bin review work is needed
   # uses: actions/github-script@v9.0.0
   # with:
   # script: |
-  # const prNumber = Number('${{ github.event.pull_request.number || github.event.inputs.pr_number }}');
+  # const prNumber = Number(process.env.PR_NUMBER);
   # if (!Number.isInteger(prNumber) || prNumber <= 0) {
-  # core.setOutput('has_work', 'false');
+  # core.setFailed('PR number is missing or invalid');
+  # return;
+  # }
+  # const expectedHead = process.env.EXPECTED_HEAD_SHA || '';
+  # const expectedBase = process.env.EXPECTED_BASE_SHA || '';
+  # if (!expectedHead || !expectedBase) {
+  # core.setFailed('Expected PR head/base SHA is missing');
   # return;
   # }
   # const { owner, repo } = context.repo;
   # try {
+  # const pr = await github.rest.pulls.get({ owner, repo, pull_number: prNumber });
+  # if (pr.data.head.sha !== expectedHead || pr.data.base.sha !== expectedBase) {
+  # core.setFailed(`PR revision changed (expected ${expectedHead}/${expectedBase}, got ${pr.data.head.sha}/${pr.data.base.sha}); rerun on the latest revision`);
+  # return;
+  # }
   # const files = await github.paginate(github.rest.pulls.listFiles, {
   # owner, repo, pull_number: prNumber, per_page: 100,
   # });
-  # const binFiles = files.filter(f => typeof f.filename === 'string' && f.filename.startsWith('bin/'));
+  # const binFiles = files.filter(f =>
+  # (typeof f.filename === 'string' && f.filename.startsWith('bin/')) ||
+  # (typeof f.previous_filename === 'string' && f.previous_filename.startsWith('bin/'))
+  # );
   # if (binFiles.length > 0) {
   # core.info(`Found ${binFiles.length} changed bin/ file(s)`);
   # core.setOutput('has_work', 'true');
@@ -88,20 +110,26 @@ on:
   # });
   # const ourReviewIds = new Set(
   # reviews
-  # .filter(r => r.user && r.user.login === 'github-actions[bot]' && typeof r.body === 'string' &&
-  # (r.body.includes('gh-aw-agentic-workflow: Bin Copilot review') || r.body.includes('bin-copilot-review')))
+  # .filter(r => typeof r.body === 'string' && r.body.includes('workflow_id: bin-copilot-review'))
   # .map(r => r.id)
   # );
+  # const issueComments = await github.paginate(github.rest.issues.listComments, {
+  # owner, repo, issue_number: prNumber, per_page: 100,
+  # });
+  # const hasStaleSticky = issueComments.some(c =>
+  # c.user && c.user.login === 'github-actions[bot]' &&
+  # typeof c.body === 'string' && c.body.includes('<!-- bin-copilot-review -->')
+  # );
   # if (ourReviewIds.size === 0) {
-  # core.info('No bin/ changes and no prior Bin Copilot review to clean up');
-  # core.setOutput('has_work', 'false');
+  # core.info(`No bin/ changes; stale sticky comment=${hasStaleSticky}`);
+  # core.setOutput('has_work', hasStaleSticky ? 'true' : 'false');
   # return;
   # }
   # const comments = await github.paginate(github.rest.pulls.listReviewComments, {
   # owner, repo, pull_number: prNumber, per_page: 100,
   # });
   # const ownedCommentIds = new Set(
-  # comments.filter(c => ourReviewIds.has(c.pull_request_review_id)).map(c => c.id)
+  # comments.filter(c => ourReviewIds.has(c.pull_request_review_id)).map(c => String(c.id))
   # );
   # let hasUnresolvedOwned = false;
   # let cursor = null;
@@ -114,30 +142,30 @@ on:
   # nodes {
   # isResolved
   # path
-  # comments(first: 1) { nodes { databaseId } }
+  # comments(first: 1) { nodes { fullDatabaseId } }
   # }
   # pageInfo { hasNextPage endCursor }
   # }
   # }
   # }
   # }`, { owner, name: repo, number: prNumber, after: cursor });
+  # if (result.errors) throw new Error(JSON.stringify(result.errors));
   # const threads = result.repository?.pullRequest?.reviewThreads;
   # if (!threads || !Array.isArray(threads.nodes)) throw new Error('Missing reviewThreads data');
   # for (const thread of threads.nodes) {
-  # const rootId = thread?.comments?.nodes?.[0]?.databaseId;
+  # const rootId = thread?.comments?.nodes?.[0]?.fullDatabaseId;
   # if (!thread.isResolved && typeof thread.path === 'string' && thread.path.startsWith('bin/') &&
-  # ownedCommentIds.has(rootId)) {
+  # rootId != null && ownedCommentIds.has(String(rootId))) {
   # hasUnresolvedOwned = true;
   # break;
   # }
   # }
   # cursor = threads.pageInfo?.hasNextPage ? threads.pageInfo.endCursor : null;
   # } while (cursor && !hasUnresolvedOwned);
-  # core.info(`Unresolved owned bin threads: ${hasUnresolvedOwned}`);
-  # core.setOutput('has_work', hasUnresolvedOwned ? 'true' : 'false');
+  # core.info(`Unresolved owned bin threads: ${hasUnresolvedOwned}; stale sticky=${hasStaleSticky}`);
+  # core.setOutput('has_work', (hasUnresolvedOwned || hasStaleSticky) ? 'true' : 'false');
   # } catch (error) {
-  # core.warning(`Could not determine whether bin review work is needed; running review: ${error.message}`);
-  # core.setOutput('has_work', 'true');
+  # core.setFailed(`Could not determine whether bin review work is needed: ${error.message}`);
   # }
   workflow_dispatch:
     inputs:
@@ -146,8 +174,16 @@ on:
         description: "Agent caller context (Reserved for Agentic Workflows)."
         required: false
         type: string
+      base_sha:
+        description: PR base commit SHA expected during collection
+        required: true
+        type: string
+      head_sha:
+        description: PR head commit SHA to pin the review to
+        required: true
+        type: string
       pr_number:
-        description: Pull request number to review or clean up (for fork PRs or manual reruns)
+        description: Pull request number to review or clean up
         required: true
         type: string
 
@@ -391,7 +427,7 @@ jobs:
           GH_AW_EXPR_2697560F: ${{ github.event.pull_request.number || github.event.inputs.pr_number }}
           GH_AW_GITHUB_REPOSITORY: ${{ github.repository }}
           GH_AW_PROMPT_CONTENT_0000: "<system>\n"
-          GH_AW_PROMPT_CONTENT_0001: "<safe-output-tools>\nTools: create_pull_request_review_comment(max:30), submit_pull_request_review, resolve_pull_request_review_thread(max:20), missing_tool, missing_data, noop(max:2)\n"
+          GH_AW_PROMPT_CONTENT_0001: "<safe-output-tools>\nTools: missing_tool, missing_data, noop(max:2), publish_bin_review\n"
           GH_AW_PROMPT_CONTENT_0002: "</safe-output-tools>\n"
           GH_AW_PROMPT_CONTENT_0003: "</system>\n"
           GH_AW_PROMPT_CONTENT_0004: "{{#runtime-import .github/workflows/bin-copilot-review.md}}\n"
@@ -603,13 +639,13 @@ jobs:
           name: activation
           path: /tmp/gh-aw
       - env:
-          EVENT_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          EVENT_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          EXPECTED_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.inputs.base_sha }}
+          EXPECTED_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.inputs.head_sha }}
           GITHUB_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number || github.event.inputs.pr_number }}
           REPO: ${{ github.repository }}
         name: Gather bin/ PR changes, full file context, and existing review data
-        run: "python3 - <<'PY'\nimport base64\nimport json\nimport os\nfrom pathlib import Path\nimport urllib.parse\nimport urllib.request\n\ntoken = os.environ[\"GITHUB_TOKEN\"]\nrepo = os.environ[\"REPO\"]\nowner, name = repo.split(\"/\", 1)\npr = int(os.environ[\"PR_NUMBER\"])\nevent_head = os.environ.get(\"EVENT_HEAD_SHA\", \"\")\nevent_base = os.environ.get(\"EVENT_BASE_SHA\", \"\")\nout = Path(\"/tmp/gh-aw/bin-review\")\nfiles_dir = out / \"files\"\nfiles_dir.mkdir(parents=True, exist_ok=True)\n\nheaders = {\n    \"Authorization\": f\"Bearer {token}\",\n    \"Accept\": \"application/vnd.github+json\",\n    \"X-GitHub-Api-Version\": \"2022-11-28\",\n    \"User-Agent\": \"zopen-bin-review\",\n}\n\ndef get_json(url):\n    req = urllib.request.Request(url, headers=headers)\n    with urllib.request.urlopen(req, timeout=30) as response:\n        return json.load(response)\n\ndef get_all(path, per_page=100):\n    items = []\n    page = 1\n    while True:\n        sep = \"&\" if \"?\" in path else \"?\"\n        url = f\"https://api.github.com/repos/{repo}{path}{sep}per_page={per_page}&page={page}\"\n        payload = get_json(url)\n        if not isinstance(payload, list):\n            raise RuntimeError(f\"unexpected API response for {path}\")\n        items.extend(payload)\n        if len(payload) < per_page:\n            break\n        page += 1\n    return items\n\ndef get_pr():\n    return get_json(f\"https://api.github.com/repos/{repo}/pulls/{pr}\")\n\ndef check_revisions(expected_head, expected_base):\n    details = get_pr()\n    live_head = details.get(\"head\", {}).get(\"sha\")\n    live_base = details.get(\"base\", {}).get(\"sha\")\n    if expected_head and live_head != expected_head:\n        raise RuntimeError(f\"PR head changed from {expected_head} to {live_head}; rerun on the latest commit\")\n    if expected_base and live_base != expected_base:\n        raise RuntimeError(f\"PR base changed from {expected_base} to {live_base}; rerun on the latest base\")\n    return live_head, live_base\n\nlive_head, live_base = check_revisions(event_head, event_base)\n\nfiles = [\n    item for item in get_all(f\"/pulls/{pr}/files\")\n    if isinstance(item, dict) and str(item.get(\"filename\", \"\")).startswith(\"bin/\")\n]\nunreviewed = [\n    item.get(\"filename\") for item in files\n    if item.get(\"status\") != \"removed\" and not isinstance(item.get(\"patch\"), str)\n]\n\ndef fetch_content(path, ref):\n    quoted = urllib.parse.quote(path, safe=\"/\")\n    payload = get_json(\n        f\"https://api.github.com/repos/{repo}/contents/{quoted}?ref={urllib.parse.quote(ref, safe='')}\"\n    )\n    if not isinstance(payload, dict) or payload.get(\"encoding\") != \"base64\" or not isinstance(payload.get(\"content\"), str):\n        raise RuntimeError(f\"could not decode contents for {path} at {ref}\")\n    return base64.b64decode(payload[\"content\"]).decode(\"utf-8\", errors=\"replace\")\n\ncontext_paths = [item[\"filename\"] for item in files if item.get(\"status\") != \"removed\"]\ncontext_paths.append(\"include/common.sh\")\nfor rel_path in context_paths:\n    if \"..\" in rel_path.split(\"/\") or rel_path.startswith(\"/\"):\n        continue\n    try:\n        text = fetch_content(rel_path, live_head)\n    except Exception as error:\n        unreviewed.append(f\"{rel_path} (context fetch failed: {error})\")\n        continue\n    destination = files_dir / rel_path\n    destination.parent.mkdir(parents=True, exist_ok=True)\n    destination.write_text(text, encoding=\"utf-8\")\n\ntry:\n    instructions = fetch_content(\".github/copilot-instructions.md\", live_base)\n    (out / \"copilot-instructions.md\").write_text(instructions, encoding=\"utf-8\")\nexcept Exception:\n    (out / \"copilot-instructions.md\").write_text(\"\", encoding=\"utf-8\")\n\nbot_logins = {\"github-actions[bot]\", \"copilot-pull-request-reviewer[bot]\", \"Copilot\"}\nreviews = [\n    item for item in get_all(f\"/pulls/{pr}/reviews\")\n    if isinstance(item, dict) and item.get(\"user\", {}).get(\"login\") in bot_logins\n]\nour_review_ids = {\n    item[\"id\"] for item in reviews\n    if item.get(\"user\", {}).get(\"login\") == \"github-actions[bot]\"\n    and isinstance(item.get(\"body\"), str)\n    and (\n        \"gh-aw-agentic-workflow: Bin Copilot review\" in item[\"body\"]\n        or \"bin-copilot-review\" in item[\"body\"]\n    )\n}\ncomments = [\n    item for item in get_all(f\"/pulls/{pr}/comments\")\n    if isinstance(item, dict) and item.get(\"user\", {}).get(\"login\") in bot_logins\n]\nowned_comment_ids = {\n    item[\"id\"] for item in comments if item.get(\"pull_request_review_id\") in our_review_ids\n}\n\nif not live_head or not live_base:\n    raise RuntimeError(\"PR head/base SHA unavailable\")\n\n# Re-check revisions after fetching contents so line numbers cannot drift.\ncheck_revisions(live_head, live_base)\n\nquery = \"\"\"\nquery($owner: String!, $name: String!, $number: Int!, $after: String) {\n  repository(owner: $owner, name: $name) {\n    pullRequest(number: $number) {\n      reviewThreads(first: 100, after: $after) {\n        nodes {\n          id\n          isResolved\n          path\n          line\n          comments(first: 20) {\n            nodes {\n              body\n              author { login }\n              databaseId\n            }\n          }\n        }\n        pageInfo { hasNextPage endCursor }\n      }\n    }\n  }\n}\n\"\"\"\nall_threads = []\ncursor = None\nwhile True:\n    body = json.dumps({\n        \"query\": query,\n        \"variables\": {\"owner\": owner, \"name\": name, \"number\": pr, \"after\": cursor},\n    }).encode()\n    gql_req = urllib.request.Request(\n        \"https://api.github.com/graphql\",\n        data=body,\n        headers={**headers, \"Content-Type\": \"application/json\"},\n        method=\"POST\",\n    )\n    with urllib.request.urlopen(gql_req, timeout=30) as response:\n        gql = json.load(response)\n    if gql.get(\"errors\"):\n        raise RuntimeError(f\"GraphQL errors while reading review threads: {gql['errors']}\")\n    threads_data = (\n        gql.get(\"data\", {})\n        .get(\"repository\", {})\n        .get(\"pullRequest\", {})\n        .get(\"reviewThreads\")\n    )\n    if not isinstance(threads_data, dict) or not isinstance(threads_data.get(\"nodes\"), list):\n        raise RuntimeError(\"GraphQL response missing reviewThreads data\")\n    all_threads.extend(threads_data[\"nodes\"])\n    page_info = threads_data.get(\"pageInfo\")\n    if not isinstance(page_info, dict):\n        raise RuntimeError(\"GraphQL response missing reviewThreads pageInfo\")\n    if not page_info.get(\"hasNextPage\"):\n        break\n    cursor = page_info.get(\"endCursor\")\n    if not cursor:\n        raise RuntimeError(\"GraphQL response missing endCursor\")\n\nowned_threads = []\nfor thread in all_threads:\n    if not isinstance(thread, dict):\n        continue\n    if not str(thread.get(\"path\", \"\")).startswith(\"bin/\"):\n        continue\n    comments_nodes = thread.get(\"comments\", {}).get(\"nodes\", [])\n    if not isinstance(comments_nodes, list) or not comments_nodes:\n        continue\n    root_id = comments_nodes[0].get(\"databaseId\") if isinstance(comments_nodes[0], dict) else None\n    if root_id in owned_comment_ids:\n        owned_threads.append(thread)\n\n(out / \"bin-files.json\").write_text(json.dumps(files, indent=2), encoding=\"utf-8\")\n(out / \"unreviewed-files.json\").write_text(json.dumps(sorted(set(unreviewed)), indent=2), encoding=\"utf-8\")\n(out / \"reviews.json\").write_text(json.dumps(reviews, indent=2), encoding=\"utf-8\")\n(out / \"review-comments.json\").write_text(json.dumps(comments, indent=2), encoding=\"utf-8\")\n(out / \"review-threads.json\").write_text(json.dumps(owned_threads, indent=2), encoding=\"utf-8\")\n(out / \"pr-meta.json\").write_text(\n    json.dumps({\"head_sha\": live_head, \"base_sha\": live_base}, indent=2), encoding=\"utf-8\"\n)\nprint(\n    f\"bin files={len(files)} unreviewed={len(unreviewed)} \"\n    f\"owned threads={len(owned_threads)} reviews={len(reviews)} comments={len(comments)}\"\n)\nPY"
+        run: "python3 - <<'PY'\nimport base64\nimport json\nimport os\nfrom pathlib import Path\nimport urllib.parse\nimport urllib.request\n\ntoken = os.environ[\"GITHUB_TOKEN\"]\nrepo = os.environ[\"REPO\"]\nowner, name = repo.split(\"/\", 1)\npr = int(os.environ[\"PR_NUMBER\"])\nexpected_head = os.environ.get(\"EXPECTED_HEAD_SHA\", \"\")\nexpected_base = os.environ.get(\"EXPECTED_BASE_SHA\", \"\")\nif not expected_head or not expected_base:\n    raise RuntimeError(\"Expected PR head/base SHA is missing\")\nout = Path(\"/tmp/gh-aw/bin-review\")\nfiles_dir = out / \"files\"\nfiles_dir.mkdir(parents=True, exist_ok=True)\n\nheaders = {\n    \"Authorization\": f\"Bearer {token}\",\n    \"Accept\": \"application/vnd.github+json\",\n    \"X-GitHub-Api-Version\": \"2022-11-28\",\n    \"User-Agent\": \"zopen-bin-review\",\n}\n\ndef get_json(url):\n    req = urllib.request.Request(url, headers=headers)\n    with urllib.request.urlopen(req, timeout=30) as response:\n        return json.load(response)\n\ndef get_all(path, per_page=100):\n    items = []\n    page = 1\n    while True:\n        sep = \"&\" if \"?\" in path else \"?\"\n        url = f\"https://api.github.com/repos/{repo}{path}{sep}per_page={per_page}&page={page}\"\n        payload = get_json(url)\n        if not isinstance(payload, list):\n            raise RuntimeError(f\"unexpected API response for {path}\")\n        items.extend(payload)\n        if len(payload) < per_page:\n            break\n        page += 1\n    return items\n\ndef check_revisions():\n    details = get_json(f\"https://api.github.com/repos/{repo}/pulls/{pr}\")\n    live_head = details.get(\"head\", {}).get(\"sha\")\n    live_base = details.get(\"base\", {}).get(\"sha\")\n    if live_head != expected_head or live_base != expected_base:\n        raise RuntimeError(\n            f\"PR revision changed (expected {expected_head}/{expected_base}, got {live_head}/{live_base}); rerun\"\n        )\n    return live_head, live_base\n\nlive_head, live_base = check_revisions()\n\nfiles = [\n    item for item in get_all(f\"/pulls/{pr}/files\")\n    if isinstance(item, dict) and (\n        str(item.get(\"filename\", \"\")).startswith(\"bin/\")\n        or str(item.get(\"previous_filename\", \"\")).startswith(\"bin/\")\n    )\n]\nunreviewed = [\n    item.get(\"filename\") for item in files\n    if not isinstance(item.get(\"patch\"), str) or not item.get(\"patch\", \"\").strip()\n]\n\ndef fetch_content(path, ref):\n    quoted = urllib.parse.quote(path, safe=\"/\")\n    payload = get_json(\n        f\"https://api.github.com/repos/{repo}/contents/{quoted}?ref={urllib.parse.quote(ref, safe='')}\"\n    )\n    if not isinstance(payload, dict) or payload.get(\"encoding\") != \"base64\" or not isinstance(payload.get(\"content\"), str):\n        raise RuntimeError(f\"could not decode contents for {path} at {ref}\")\n    return base64.b64decode(payload[\"content\"]).decode(\"utf-8\", errors=\"replace\")\n\ncontext_targets = []\nfor item in files:\n    filename = str(item.get(\"filename\", \"\"))\n    previous = str(item.get(\"previous_filename\", \"\"))\n    moved_out = previous.startswith(\"bin/\") and not filename.startswith(\"bin/\")\n    if item.get(\"status\") == \"removed\" or moved_out:\n        old_path = previous if previous else filename\n        context_targets.append((old_path, live_base))\n    elif filename.startswith(\"bin/\"):\n        context_targets.append((filename, live_head))\ncontext_targets.append((\"include/common.sh\", live_head))\nfor rel_path, ref in context_targets:\n    if \"..\" in rel_path.split(\"/\") or rel_path.startswith(\"/\"):\n        continue\n    try:\n        text = fetch_content(rel_path, ref)\n    except Exception as error:\n        unreviewed.append(f\"{rel_path} (context fetch failed: {error})\")\n        continue\n    destination = files_dir / rel_path\n    destination.parent.mkdir(parents=True, exist_ok=True)\n    destination.write_text(text, encoding=\"utf-8\")\n\ntry:\n    instructions = fetch_content(\".github/copilot-instructions.md\", live_base)\n    (out / \"copilot-instructions.md\").write_text(instructions, encoding=\"utf-8\")\nexcept Exception:\n    (out / \"copilot-instructions.md\").write_text(\"\", encoding=\"utf-8\")\n\nreviews = get_all(f\"/pulls/{pr}/reviews\")\nour_review_ids = {\n    item[\"id\"] for item in reviews\n    if isinstance(item.get(\"body\"), str) and \"workflow_id: bin-copilot-review\" in item[\"body\"]\n}\ncomments = get_all(f\"/pulls/{pr}/comments\")\nowned_comment_ids = {\n    str(item[\"id\"]) for item in comments if item.get(\"pull_request_review_id\") in our_review_ids\n}\n\n# Re-check revisions after fetching contents so line numbers cannot drift.\ncheck_revisions()\n\nquery = \"\"\"\nquery($owner: String!, $name: String!, $number: Int!, $after: String) {\n  repository(owner: $owner, name: $name) {\n    pullRequest(number: $number) {\n      reviewThreads(first: 100, after: $after) {\n        nodes {\n          id\n          isResolved\n          path\n          line\n          comments(first: 20) {\n            nodes {\n              body\n              author { login }\n              fullDatabaseId\n            }\n          }\n        }\n        pageInfo { hasNextPage endCursor }\n      }\n    }\n  }\n}\n\"\"\"\nall_threads = []\ncursor = None\nwhile True:\n    body = json.dumps({\n        \"query\": query,\n        \"variables\": {\"owner\": owner, \"name\": name, \"number\": pr, \"after\": cursor},\n    }).encode()\n    gql_req = urllib.request.Request(\n        \"https://api.github.com/graphql\",\n        data=body,\n        headers={**headers, \"Content-Type\": \"application/json\"},\n        method=\"POST\",\n    )\n    with urllib.request.urlopen(gql_req, timeout=30) as response:\n        gql = json.load(response)\n    if gql.get(\"errors\"):\n        raise RuntimeError(f\"GraphQL errors while reading review threads: {gql['errors']}\")\n    threads_data = (\n        gql.get(\"data\", {})\n        .get(\"repository\", {})\n        .get(\"pullRequest\", {})\n        .get(\"reviewThreads\")\n    )\n    if not isinstance(threads_data, dict) or not isinstance(threads_data.get(\"nodes\"), list):\n        raise RuntimeError(\"GraphQL response missing reviewThreads data\")\n    all_threads.extend(threads_data[\"nodes\"])\n    page_info = threads_data.get(\"pageInfo\")\n    if not isinstance(page_info, dict):\n        raise RuntimeError(\"GraphQL response missing reviewThreads pageInfo\")\n    if not page_info.get(\"hasNextPage\"):\n        break\n    cursor = page_info.get(\"endCursor\")\n    if not cursor:\n        raise RuntimeError(\"GraphQL response missing endCursor\")\n\nowned_threads = []\nfor thread in all_threads:\n    if not isinstance(thread, dict):\n        continue\n    if not str(thread.get(\"path\", \"\")).startswith(\"bin/\"):\n        continue\n    comments_nodes = thread.get(\"comments\", {}).get(\"nodes\", [])\n    if not isinstance(comments_nodes, list) or not comments_nodes:\n        continue\n    root_id = comments_nodes[0].get(\"fullDatabaseId\") if isinstance(comments_nodes[0], dict) else None\n    if root_id is not None and str(root_id) in owned_comment_ids:\n        owned_threads.append(thread)\n\n(out / \"bin-files.json\").write_text(json.dumps(files, indent=2), encoding=\"utf-8\")\n(out / \"unreviewed-files.json\").write_text(json.dumps(sorted(set(unreviewed)), indent=2), encoding=\"utf-8\")\n(out / \"reviews.json\").write_text(json.dumps(reviews, indent=2), encoding=\"utf-8\")\n(out / \"review-comments.json\").write_text(json.dumps(comments, indent=2), encoding=\"utf-8\")\n(out / \"review-threads.json\").write_text(json.dumps(owned_threads, indent=2), encoding=\"utf-8\")\n(out / \"pr-meta.json\").write_text(\n    json.dumps({\"head_sha\": live_head, \"base_sha\": live_base}, indent=2), encoding=\"utf-8\"\n)\nprint(\n    f\"bin files={len(files)} unreviewed={len(unreviewed)} \"\n    f\"owned threads={len(owned_threads)} reviews={len(reviews)} comments={len(comments)}\"\n)\nPY"
 
       - name: Install GitHub Copilot CLI
         run: bash "${RUNNER_TEMP}/gh-aw/actions/install_copilot_cli.sh"
@@ -639,7 +675,7 @@ jobs:
         env:
           GH_AW_FILE_ROOT: "${{ runner.temp }}/gh-aw"
           GH_AW_FILE_CONFIG: "{\"files\":[{\"path\":\"safeoutputs/config.json\",\"content_env\":\"GH_AW_SAFE_OUTPUTS_CONFIG\"}]}"
-          GH_AW_SAFE_OUTPUTS_CONFIG: "{\"create_pull_request_review_comment\":{\"max\":30,\"side\":\"RIGHT\",\"target\":\"${{ github.event.pull_request.number || github.event.inputs.pr_number }}\"},\"missing_data\":{},\"missing_tool\":{},\"noop\":{\"max\":2,\"report-as-issue\":\"false\"},\"report_incomplete\":{},\"resolve_pull_request_review_thread\":{\"max\":20,\"target\":\"${{ github.event.pull_request.number || github.event.inputs.pr_number }}\"},\"submit_pull_request_review\":{\"allowed_events\":[\"COMMENT\"],\"max\":1,\"supersede_older_reviews\":true,\"target\":\"${{ github.event.pull_request.number || github.event.inputs.pr_number }}\"}}"
+          GH_AW_SAFE_OUTPUTS_CONFIG: "{\"missing_data\":{},\"missing_tool\":{},\"noop\":{\"max\":2,\"report-as-issue\":\"false\"},\"publish-bin-review\":{\"description\":\"Validate and publish the bin Copilot review body, inline comments, and owned thread resolutions\",\"inputs\":{\"payload\":{\"default\":null,\"description\":\"JSON object with body (markdown), findings ([{path,line,body}]), and resolved_thread_ids (array)\",\"required\":true,\"type\":\"string\"}},\"max\":1,\"output\":\"Bin Copilot review published\"},\"report_incomplete\":{}}"
         with:
           script: |
             const path = require('path');
@@ -652,67 +688,30 @@ jobs:
         env:
           GH_AW_TOOLS_META_JSON: |
             {
-              "description_suffixes": {
-                "create_pull_request_review_comment": " CONSTRAINTS: Maximum 30 review comment(s) can be created. Comments will be on the RIGHT side of the diff.",
-                "resolve_pull_request_review_thread": " CONSTRAINTS: Maximum 20 review thread(s) can be resolved.",
-                "submit_pull_request_review": " CONSTRAINTS: Maximum 1 review(s) can be submitted. Target: ${GH_AW_EXPR_2697560F}."
-              },
+              "description_suffixes": {},
               "repo_params": {},
-              "dynamic_tools": [],
-              "property_injections": {
-                "submit_pull_request_review": {
-                  "event": {
-                    "description": "Review decision. Restricted by allowed-events configuration to: COMMENT.",
-                    "enum": [
-                      "COMMENT"
+              "dynamic_tools": [
+                {
+                  "description": "Validate and publish the bin Copilot review body, inline comments, and owned thread resolutions",
+                  "inputSchema": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "payload": {
+                        "description": "JSON object with body (markdown), findings ([{path,line,body}]), and resolved_thread_ids (array)",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "payload"
                     ],
-                    "type": "string",
-                    "x-synonyms": [
-                      "action"
-                    ]
-                  }
+                    "type": "object"
+                  },
+                  "name": "publish_bin_review"
                 }
-              }
+              ]
             }
           GH_AW_VALIDATION_JSON: |
             {
-              "create_pull_request_review_comment": {
-                "defaultMax": 1,
-                "fields": {
-                  "body": {
-                    "required": true,
-                    "type": "string",
-                    "sanitize": true,
-                    "maxLength": 65000
-                  },
-                  "line": {
-                    "required": true,
-                    "positiveInteger": true
-                  },
-                  "path": {
-                    "required": true,
-                    "type": "string"
-                  },
-                  "pull_request_number": {
-                    "optionalPositiveInteger": true
-                  },
-                  "repo": {
-                    "type": "string",
-                    "maxLength": 256
-                  },
-                  "side": {
-                    "type": "string",
-                    "enum": [
-                      "LEFT",
-                      "RIGHT"
-                    ]
-                  },
-                  "start_line": {
-                    "optionalPositiveInteger": true
-                  }
-                },
-                "customValidation": "startLineLessOrEqualLine"
-              },
               "missing_data": {
                 "defaultMax": 20,
                 "fields": {
@@ -785,43 +784,8 @@ jobs:
                     "maxLength": 1024
                   }
                 }
-              },
-              "resolve_pull_request_review_thread": {
-                "defaultMax": 10,
-                "fields": {
-                  "thread_id": {
-                    "required": true,
-                    "type": "string"
-                  }
-                }
-              },
-              "submit_pull_request_review": {
-                "defaultMax": 1,
-                "fields": {
-                  "body": {
-                    "type": "string",
-                    "sanitize": true,
-                    "maxLength": 65000
-                  },
-                  "event": {
-                    "type": "string",
-                    "enum": [
-                      "APPROVE",
-                      "REQUEST_CHANGES",
-                      "COMMENT"
-                    ]
-                  },
-                  "pull_request_number": {
-                    "issueOrPRNumber": true
-                  },
-                  "repo": {
-                    "type": "string",
-                    "maxLength": 256
-                  }
-                }
               }
             }
-          GH_AW_EXPR_2697560F: ${{ github.event.pull_request.number || github.event.inputs.pr_number }}
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
@@ -1277,6 +1241,7 @@ jobs:
       - activation
       - agent
       - detection
+      - publish_bin_review
       - safe_outputs
     if: >
       always() && (needs.agent.result != 'skipped' || needs.activation.outputs.lockdown_check_failed == 'true' ||
@@ -1288,7 +1253,6 @@ jobs:
     permissions:
       actions: read
       issues: write
-      pull-requests: write
     concurrency:
       group: "gh-aw-conclusion-bin-copilot-review"
       cancel-in-progress: false
@@ -1375,7 +1339,7 @@ jobs:
           GH_AW_AMBIENT_CONTEXT: ${{ needs.agent.outputs.ambient_context }}
           GH_AW_WORKFLOW_ID: "bin-copilot-review"
         with:
-          github-token: ${{ secrets.GH_AW_GITHUB_TOKEN || secrets.GITHUB_TOKEN }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
           script: |
             const path = require('path');
             const actionsDir = path.join(process.env.RUNNER_TEMP, 'gh-aw', 'actions');
@@ -1394,7 +1358,7 @@ jobs:
           GH_AW_ENGINE_ID: "copilot"
           GH_AW_ENGINE_MODEL: "gpt-4.1"
         with:
-          github-token: ${{ secrets.GH_AW_GITHUB_TOKEN || secrets.GITHUB_TOKEN }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
           script: |
             const path = require('path');
             const actionsDir = path.join(process.env.RUNNER_TEMP, 'gh-aw', 'actions');
@@ -1414,7 +1378,7 @@ jobs:
           GH_AW_ENGINE_ID: "copilot"
           GH_AW_ENGINE_MODEL: "gpt-4.1"
         with:
-          github-token: ${{ secrets.GH_AW_GITHUB_TOKEN || secrets.GITHUB_TOKEN }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
           script: |
             const path = require('path');
             const actionsDir = path.join(process.env.RUNNER_TEMP, 'gh-aw', 'actions');
@@ -1471,7 +1435,7 @@ jobs:
           GH_AW_MISSING_DATA_REPORT_AS_FAILURE: "true"
           GH_AW_TIMEOUT_MINUTES: "15"
         with:
-          github-token: ${{ secrets.GH_AW_GITHUB_TOKEN || secrets.GITHUB_TOKEN }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
           script: |
             const path = require('path');
             const actionsDir = path.join(process.env.RUNNER_TEMP, 'gh-aw', 'actions');
@@ -1492,7 +1456,7 @@ jobs:
           GH_AW_JOB_DISPLAY_NAMES: "{\"activation\":\"Activation\",\"agent\":\"Agent\",\"check_token_telemetry\":\"Check token telemetry\",\"conclusion\":\"Conclusion\",\"detection\":\"Detection\",\"evals\":\"Evaluations\",\"pre_activation\":\"Pre-activation\",\"push_evals_state\":\"Push evaluations state\",\"push_experiments_state\":\"Push experiments state\",\"push_ledger_changes\":\"Push ledger changes\",\"push_repo_memory\":\"Push repository memory\",\"safe_outputs\":\"Safe outputs\",\"send_slack_message\":\"Send Slack message\",\"unlock\":\"Unlock\",\"update_cache_memory\":\"Update cache memory\",\"update_drive_memory\":\"Update drive memory\",\"upload_assets\":\"Upload assets\",\"upload_code_coverage\":\"Upload code coverage\",\"upload_code_scanning_sarif\":\"Upload code scanning results\"}"
           GH_AW_REPORT_FAILED_JOBS: "true"
         with:
-          github-token: ${{ secrets.GH_AW_GITHUB_TOKEN || secrets.GITHUB_TOKEN }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
           script: |
             const path = require('path');
             const actionsDir = path.join(process.env.RUNNER_TEMP, 'gh-aw', 'actions');
@@ -1701,7 +1665,7 @@ jobs:
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           WORKFLOW_NAME: "Bin Copilot review"
-          WORKFLOW_DESCRIPTION: "Reviews changed bin/** files with GitHub Copilot and posts one PR review with\ninline comments. Built-in Copilot code review excludes bin/** by default, so\nthis workflow fills that gap using pre-fetched PR data and gh-aw safe outputs.\nMaintainers can also dispatch it manually with a PR number to review fork PRs\nor clean up stale bin review threads via the API without checking out PR code."
+          WORKFLOW_DESCRIPTION: "Reviews changed bin/** files with GitHub Copilot and posts one PR review with\ninline comments. Built-in Copilot code review excludes bin/** by default, so\nthis workflow fills that gap using API-fetched PR data and a validated\nsafe-output publisher. Maintainers can dispatch it manually with a PR number,\nhead SHA, and base SHA to review fork PRs or clean up stale bin review threads\nwithout checking out PR code."
           HAS_PATCH: ${{ needs.agent.outputs.has_patch }}
           GH_AW_DETECTION_CONTINUE_ON_ERROR: "false"
           GH_AW_DETECTION_SKIP_PROMPT_SUMMARY: "true"
@@ -1770,7 +1734,7 @@ jobs:
           RUNNER_TEMP: ${{ runner.temp }}
           TRACEPARENT: ${{ env.GITHUB_AW_OTEL_TRACE_ID != '' && env.GITHUB_AW_OTEL_PARENT_SPAN_ID != '' && format('00-{0}-{1}-01', env.GITHUB_AW_OTEL_TRACE_ID, env.GITHUB_AW_OTEL_PARENT_SPAN_ID) || '' }}
           WORKFLOW_NAME: "Bin Copilot review"
-          WORKFLOW_DESCRIPTION: "Reviews changed bin/** files with GitHub Copilot and posts one PR review with\ninline comments. Built-in Copilot code review excludes bin/** by default, so\nthis workflow fills that gap using pre-fetched PR data and gh-aw safe outputs.\nMaintainers can also dispatch it manually with a PR number to review fork PRs\nor clean up stale bin review threads via the API without checking out PR code."
+          WORKFLOW_DESCRIPTION: "Reviews changed bin/** files with GitHub Copilot and posts one PR review with\ninline comments. Built-in Copilot code review excludes bin/** by default, so\nthis workflow fills that gap using API-fetched PR data and a validated\nsafe-output publisher. Maintainers can dispatch it manually with a PR number,\nhead SHA, and base SHA to review fork PRs or clean up stale bin review threads\nwithout checking out PR code."
           HAS_PATCH: ${{ needs.agent.outputs.has_patch }}
           GH_AW_DETECTION_CONTINUE_ON_ERROR: "false"
         run: |
@@ -1886,6 +1850,11 @@ jobs:
   pre_activation:
     name: pre_activation
     runs-on: ubuntu-slim
+    # Permissions for the pre_activation job (workflow permissions default to none).
+    # Includes permissions declared in on.permissions.
+    permissions:
+      contents: read
+      pull-requests: read
     env:
       GH_AW_RUNTIME_FEATURES: ${{ vars.GH_AW_RUNTIME_FEATURES }}
     outputs:
@@ -1927,19 +1896,37 @@ jobs:
       - name: Check whether bin review work is needed
         id: check
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          EXPECTED_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.inputs.base_sha }}
+          EXPECTED_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.inputs.head_sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number || github.event.inputs.pr_number }}
         with:
           script: |
-            const prNumber = Number('${{ github.event.pull_request.number || github.event.inputs.pr_number }}');
+            const prNumber = Number(process.env.PR_NUMBER);
             if (!Number.isInteger(prNumber) || prNumber <= 0) {
-              core.setOutput('has_work', 'false');
+              core.setFailed('PR number is missing or invalid');
+              return;
+            }
+            const expectedHead = process.env.EXPECTED_HEAD_SHA || '';
+            const expectedBase = process.env.EXPECTED_BASE_SHA || '';
+            if (!expectedHead || !expectedBase) {
+              core.setFailed('Expected PR head/base SHA is missing');
               return;
             }
             const { owner, repo } = context.repo;
             try {
+              const pr = await github.rest.pulls.get({ owner, repo, pull_number: prNumber });
+              if (pr.data.head.sha !== expectedHead || pr.data.base.sha !== expectedBase) {
+                core.setFailed(`PR revision changed (expected ${expectedHead}/${expectedBase}, got ${pr.data.head.sha}/${pr.data.base.sha}); rerun on the latest revision`);
+                return;
+              }
               const files = await github.paginate(github.rest.pulls.listFiles, {
                 owner, repo, pull_number: prNumber, per_page: 100,
               });
-              const binFiles = files.filter(f => typeof f.filename === 'string' && f.filename.startsWith('bin/'));
+              const binFiles = files.filter(f =>
+                (typeof f.filename === 'string' && f.filename.startsWith('bin/')) ||
+                (typeof f.previous_filename === 'string' && f.previous_filename.startsWith('bin/'))
+              );
               if (binFiles.length > 0) {
                 core.info(`Found ${binFiles.length} changed bin/ file(s)`);
                 core.setOutput('has_work', 'true');
@@ -1951,20 +1938,26 @@ jobs:
               });
               const ourReviewIds = new Set(
                 reviews
-                  .filter(r => r.user && r.user.login === 'github-actions[bot]' && typeof r.body === 'string' &&
-                    (r.body.includes('gh-aw-agentic-workflow: Bin Copilot review') || r.body.includes('bin-copilot-review')))
+                  .filter(r => typeof r.body === 'string' && r.body.includes('workflow_id: bin-copilot-review'))
                   .map(r => r.id)
               );
+              const issueComments = await github.paginate(github.rest.issues.listComments, {
+                owner, repo, issue_number: prNumber, per_page: 100,
+              });
+              const hasStaleSticky = issueComments.some(c =>
+                c.user && c.user.login === 'github-actions[bot]' &&
+                typeof c.body === 'string' && c.body.includes('<!-- bin-copilot-review -->')
+              );
               if (ourReviewIds.size === 0) {
-                core.info('No bin/ changes and no prior Bin Copilot review to clean up');
-                core.setOutput('has_work', 'false');
+                core.info(`No bin/ changes; stale sticky comment=${hasStaleSticky}`);
+                core.setOutput('has_work', hasStaleSticky ? 'true' : 'false');
                 return;
               }
               const comments = await github.paginate(github.rest.pulls.listReviewComments, {
                 owner, repo, pull_number: prNumber, per_page: 100,
               });
               const ownedCommentIds = new Set(
-                comments.filter(c => ourReviewIds.has(c.pull_request_review_id)).map(c => c.id)
+                comments.filter(c => ourReviewIds.has(c.pull_request_review_id)).map(c => String(c.id))
               );
               let hasUnresolvedOwned = false;
               let cursor = null;
@@ -1977,31 +1970,266 @@ jobs:
                           nodes {
                             isResolved
                             path
-                            comments(first: 1) { nodes { databaseId } }
+                            comments(first: 1) { nodes { fullDatabaseId } }
                           }
                           pageInfo { hasNextPage endCursor }
                         }
                       }
                     }
                   }`, { owner, name: repo, number: prNumber, after: cursor });
+                if (result.errors) throw new Error(JSON.stringify(result.errors));
                 const threads = result.repository?.pullRequest?.reviewThreads;
                 if (!threads || !Array.isArray(threads.nodes)) throw new Error('Missing reviewThreads data');
                 for (const thread of threads.nodes) {
-                  const rootId = thread?.comments?.nodes?.[0]?.databaseId;
+                  const rootId = thread?.comments?.nodes?.[0]?.fullDatabaseId;
                   if (!thread.isResolved && typeof thread.path === 'string' && thread.path.startsWith('bin/') &&
-                      ownedCommentIds.has(rootId)) {
+                      rootId != null && ownedCommentIds.has(String(rootId))) {
                     hasUnresolvedOwned = true;
                     break;
                   }
                 }
                 cursor = threads.pageInfo?.hasNextPage ? threads.pageInfo.endCursor : null;
               } while (cursor && !hasUnresolvedOwned);
-              core.info(`Unresolved owned bin threads: ${hasUnresolvedOwned}`);
-              core.setOutput('has_work', hasUnresolvedOwned ? 'true' : 'false');
+              core.info(`Unresolved owned bin threads: ${hasUnresolvedOwned}; stale sticky=${hasStaleSticky}`);
+              core.setOutput('has_work', (hasUnresolvedOwned || hasStaleSticky) ? 'true' : 'false');
             } catch (error) {
-              core.warning(`Could not determine whether bin review work is needed; running review: ${error.message}`);
-              core.setOutput('has_work', 'true');
+              core.setFailed(`Could not determine whether bin review work is needed: ${error.message}`);
             }
+
+  publish_bin_review:
+    name: publish_bin_review
+    needs:
+      - agent
+      - detection
+    if: (!cancelled()) && needs.agent.result != 'skipped' && contains(needs.agent.outputs.output_types, 'publish_bin_review')
+    runs-on: ubuntu-latest
+    # Permissions for the publish_bin_review job (workflow permissions default to none).
+    permissions:
+      contents: read
+      pull-requests: write
+    env:
+      GH_AW_AGENT_AIC: ${{ needs.agent.outputs.aic }}
+      GH_AW_AIC: ${{ needs.agent.outputs.aic }}
+      GH_AW_AMBIENT_CONTEXT: ${{ needs.agent.outputs.ambient_context }}
+      GH_AW_CALLER_WORKFLOW_ID: "${{ github.repository }}/bin-copilot-review"
+      GH_AW_DETECTION_CONCLUSION: ${{ needs.detection.outputs.detection_conclusion }}
+      GH_AW_DETECTION_REASON: ${{ needs.detection.outputs.detection_reason }}
+      GH_AW_ENGINE_ID: "copilot"
+      GH_AW_ENGINE_MODEL: "gpt-4.1"
+      GH_AW_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      GH_AW_THREAT_DETECTION_AIC: ${{ needs.detection.outputs.aic }}
+      GH_AW_WORKFLOW_ID: "bin-copilot-review"
+      GH_AW_WORKFLOW_NAME: "Bin Copilot review"
+      GH_AW_WORKFLOW_SOURCE_URL: "${{ github.server_url }}/${{ github.repository }}/blob/${{ github.ref_name }}/.github/workflows/bin-copilot-review.md"
+    steps:
+      - name: Download agent output artifact
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: "{agent,agent-output-fallback}"
+          merge-multiple: true
+          path: ${{ runner.temp }}/gh-aw/safe-jobs/
+      - name: Validate and publish bin review
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          EXPECTED_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.inputs.base_sha }}
+          EXPECTED_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.inputs.head_sha }}
+          GH_AW_AGENT_OUTPUT: ${{ runner.temp }}/gh-aw/safe-jobs/agent_output.json
+          GH_AW_JOB_CHECK_RUN_ID: ${{ job.check_run_id }}
+          PR_NUMBER: ${{ github.event.pull_request.number || github.event.inputs.pr_number }}
+        with:
+          github-token: ${{ github.token }}
+          script: |
+            const fs = require('fs');
+            const { owner, repo } = context.repo;
+            const pullNumber = Number(process.env.PR_NUMBER);
+            const expectedHead = process.env.EXPECTED_HEAD_SHA || '';
+            const expectedBase = process.env.EXPECTED_BASE_SHA || '';
+            if (!Number.isInteger(pullNumber) || pullNumber <= 0) {
+              core.setFailed('PR number is missing or invalid');
+              return;
+            }
+            if (!expectedHead || !expectedBase) {
+              core.setFailed('Expected PR head/base SHA is missing');
+              return;
+            }
+
+            const outputPath = process.env.GH_AW_AGENT_OUTPUT;
+            if (!outputPath || !fs.existsSync(outputPath)) {
+              core.setFailed('Agent output file is missing');
+              return;
+            }
+            const agentOutput = JSON.parse(fs.readFileSync(outputPath, 'utf8'));
+            const items = (agentOutput.items || []).filter(item => item && item.type === 'publish_bin_review');
+            if (items.length !== 1 || typeof items[0].payload !== 'string') {
+              core.setFailed('Expected exactly one publish-bin-review payload');
+              return;
+            }
+            const sanitize = (value) => String(value || '')
+              .replace(/&/g, '&amp;')
+              .replace(/</g, '&lt;')
+              .replace(/>/g, '&gt;')
+              .replace(/@/g, '@\u200b')
+              .replace(/`/g, "'");
+            let payload;
+            try {
+              payload = JSON.parse(items[0].payload);
+            } catch (error) {
+              core.setFailed(`Review payload is not valid JSON: ${error.message}`);
+              return;
+            }
+            if (!payload || typeof payload.body !== 'string') {
+              core.setFailed('Review payload is missing a string body');
+              return;
+            }
+
+            const pr = await github.rest.pulls.get({ owner, repo, pull_number: pullNumber });
+            if (pr.data.head.sha !== expectedHead || pr.data.base.sha !== expectedBase) {
+              core.setFailed(`PR revision changed before publishing (expected ${expectedHead}/${expectedBase}, got ${pr.data.head.sha}/${pr.data.base.sha}); review not published`);
+              return;
+            }
+            const issueComments = await github.paginate(github.rest.issues.listComments, {
+              owner, repo, issue_number: pullNumber, per_page: 100,
+            });
+            for (const comment of issueComments) {
+              if (comment.user && comment.user.login === 'github-actions[bot]' &&
+                  typeof comment.body === 'string' && comment.body.includes('<!-- bin-copilot-review -->')) {
+                await github.rest.issues.deleteComment({ owner, repo, comment_id: comment.id });
+              }
+            }
+
+            function rightSideLines(patch) {
+              const lines = new Set();
+              let nextLine = 0;
+              let inHunk = false;
+              for (const raw of String(patch || '').split('\n')) {
+                if (raw.startsWith('@@')) {
+                  const match = raw.match(/\+(\d+)(?:,\d+)?/);
+                  if (match) {
+                    nextLine = Number(match[1]);
+                    inHunk = true;
+                  } else {
+                    inHunk = false;
+                  }
+                  continue;
+                }
+                if (!inHunk || raw.startsWith('\\')) continue;
+                if (raw.startsWith('+')) {
+                  lines.add(nextLine);
+                  nextLine += 1;
+                } else if (raw.startsWith('-')) {
+                  continue;
+                } else if (raw.startsWith(' ')) {
+                  lines.add(nextLine);
+                  nextLine += 1;
+                }
+              }
+              return lines;
+            }
+
+            const files = await github.paginate(github.rest.pulls.listFiles, {
+              owner, repo, pull_number: pullNumber, per_page: 100,
+            });
+            const allowed = new Map();
+            for (const file of files) {
+              if (typeof file.filename === 'string' && file.filename.startsWith('bin/')) {
+                allowed.set(file.filename, rightSideLines(file.patch));
+              }
+            }
+
+            const validInline = [];
+            const rejected = [];
+            for (const finding of Array.isArray(payload.findings) ? payload.findings : []) {
+              if (!finding || typeof finding !== 'object') continue;
+              const path = finding.path;
+              const line = Number(finding.line);
+              const body = typeof finding.body === 'string' ? finding.body.trim() : '';
+              if (!body) continue;
+              if (typeof path !== 'string' || !allowed.has(path)) {
+                rejected.push(`${sanitize(path)}:${finding.line} (not a changed bin/ file)`);
+                continue;
+              }
+              if (!Number.isInteger(line) || line <= 0 || !allowed.get(path).has(line)) {
+                rejected.push(`${sanitize(path)}:${finding.line} (line is not on the right side of the diff)`);
+                continue;
+              }
+              validInline.push({ path, line, side: 'RIGHT', body });
+            }
+
+            // Resolve only owned unresolved threads explicitly requested by the agent.
+            const reviews = await github.paginate(github.rest.pulls.listReviews, {
+              owner, repo, pull_number: pullNumber, per_page: 100,
+            });
+            const ourReviewIds = new Set(
+              reviews
+                .filter(r => typeof r.body === 'string' && r.body.includes('workflow_id: bin-copilot-review'))
+                .map(r => r.id)
+            );
+            const comments = await github.paginate(github.rest.pulls.listReviewComments, {
+              owner, repo, pull_number: pullNumber, per_page: 100,
+            });
+            const ownedCommentIds = new Set(
+              comments.filter(c => ourReviewIds.has(c.pull_request_review_id)).map(c => String(c.id))
+            );
+            const ownedThreadIds = new Set();
+            let cursor = null;
+            do {
+              const result = await github.graphql(`
+                query($owner: String!, $name: String!, $number: Int!, $after: String) {
+                  repository(owner: $owner, name: $name) {
+                    pullRequest(number: $number) {
+                      reviewThreads(first: 100, after: $after) {
+                        nodes {
+                          id
+                          isResolved
+                          path
+                          comments(first: 1) { nodes { fullDatabaseId } }
+                        }
+                        pageInfo { hasNextPage endCursor }
+                      }
+                    }
+                  }
+                }`, { owner, name: repo, number: pullNumber, after: cursor });
+              if (result.errors) throw new Error(JSON.stringify(result.errors));
+              const threads = result.repository?.pullRequest?.reviewThreads;
+              if (!threads || !Array.isArray(threads.nodes)) throw new Error('Missing reviewThreads data');
+              for (const thread of threads.nodes) {
+                const rootId = thread?.comments?.nodes?.[0]?.fullDatabaseId;
+                if (!thread.isResolved && typeof thread.path === 'string' && thread.path.startsWith('bin/') &&
+                    rootId != null && ownedCommentIds.has(String(rootId))) {
+                  ownedThreadIds.add(thread.id);
+                }
+              }
+              cursor = threads.pageInfo?.hasNextPage ? threads.pageInfo.endCursor : null;
+            } while (cursor);
+
+            for (const threadId of Array.isArray(payload.resolved_thread_ids) ? payload.resolved_thread_ids : []) {
+              if (!ownedThreadIds.has(threadId)) {
+                core.warning(`Refusing to resolve non-owned or already-resolved thread ${threadId}`);
+                continue;
+              }
+              try {
+                await github.graphql(`mutation($id: ID!) { resolveReviewThread(input: {threadId: $id}) { thread { id isResolved } } }`, { id: threadId });
+              } catch (error) {
+                core.warning(`Could not resolve owned thread ${threadId}: ${error.message}`);
+              }
+            }
+
+            let body = payload.body;
+            if (rejected.length > 0) {
+              body += `\n\n> ⚠️ Dropped invalid inline anchors (kept in summary only): ${sanitize(rejected.join('; '))}`;
+            }
+            const runUrl = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`;
+            body += `\n\n> Generated by [Bin Copilot review](${runUrl}) for #${pullNumber}\n\n<!-- gh-aw-agentic-workflow: Bin Copilot review, workflow_id: bin-copilot-review, run: ${runUrl} -->`;
+            body += `\n\n[gh-aw-workflow-call-id]: # "${owner}%2F${repo}%2Fbin-copilot-review"`;
+
+            const review = {
+              owner, repo, pull_number: pullNumber, event: 'COMMENT',
+              commit_id: expectedHead, body,
+            };
+            if (validInline.length > 0) review.comments = validInline;
+            await github.rest.pulls.createReview(review);
+            core.info(`Published bin review with ${validInline.length} inline comment(s)`);
 
   safe_outputs:
     name: safe_outputs
@@ -2012,8 +2240,7 @@ jobs:
     if: (!cancelled()) && needs.agent.result != 'skipped' && needs.detection.result == 'success'
     runs-on: ubuntu-slim
     # Permissions for the safe_outputs job (workflow permissions default to none).
-    permissions:
-      pull-requests: write
+    permissions: {}
     timeout-minutes: 45
     env:
       GH_AW_AGENT_AIC: ${{ needs.agent.outputs.aic }}
@@ -2099,10 +2326,11 @@ jobs:
           GH_AW_ALLOWED_DOMAINS: "api.snapcraft.io,archive.ubuntu.com,azure.archive.ubuntu.com,crl.geotrust.com,crl.globalsign.com,crl.identrust.com,crl.sectigo.com,crl.thawte.com,crl.usertrust.com,crl.verisign.com,crl3.digicert.com,crl4.digicert.com,crls.ssl.com,json-schema.org,json.schemastore.org,keyserver.ubuntu.com,ocsp.digicert.com,ocsp.geotrust.com,ocsp.globalsign.com,ocsp.identrust.com,ocsp.sectigo.com,ocsp.ssl.com,ocsp.thawte.com,ocsp.usertrust.com,ocsp.verisign.com,packagecloud.io,packages.cloud.google.com,packages.microsoft.com,ppa.launchpad.net,s.symcb.com,s.symcd.com,security.ubuntu.com,ts-crl.ws.symantec.com,ts-ocsp.ws.symantec.com,www.googleapis.com"
           GITHUB_SERVER_URL: ${{ github.server_url }}
           GITHUB_API_URL: ${{ github.api_url }}
-          GH_AW_SAFE_OUTPUTS_HANDLER_CONFIG: "{\"create_pull_request_review_comment\":{\"max\":30,\"side\":\"RIGHT\",\"target\":\"${{ github.event.pull_request.number || github.event.inputs.pr_number }}\"},\"missing_data\":{},\"missing_tool\":{},\"noop\":{\"max\":2,\"report-as-issue\":\"false\"},\"report_incomplete\":{},\"resolve_pull_request_review_thread\":{\"max\":20,\"target\":\"${{ github.event.pull_request.number || github.event.inputs.pr_number }}\"},\"submit_pull_request_review\":{\"allowed_events\":[\"COMMENT\"],\"max\":1,\"supersede_older_reviews\":true,\"target\":\"${{ github.event.pull_request.number || github.event.inputs.pr_number }}\"}}"
-          GH_AW_GITHUB_TOKEN_SOURCE: ${{ secrets.GH_AW_GITHUB_TOKEN != '' && 'pat' || 'github_actions' }}
+          GH_AW_SAFE_OUTPUT_JOBS: "{\"publish_bin_review\":\"\"}"
+          GH_AW_SAFE_OUTPUTS_HANDLER_CONFIG: "{\"missing_data\":{},\"missing_tool\":{},\"noop\":{\"max\":2,\"report-as-issue\":\"false\"},\"report_incomplete\":{}}"
+          GH_AW_GITHUB_TOKEN_SOURCE: "github_actions"
         with:
-          github-token: ${{ secrets.GH_AW_GITHUB_TOKEN || secrets.GITHUB_TOKEN }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
           script: |
             const path = require('path');
             const actionsDir = path.join(process.env.RUNNER_TEMP, 'gh-aw', 'actions');
