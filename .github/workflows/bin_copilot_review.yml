@@ -7,6 +7,8 @@
 # body). Each run replaces the previous review's inline comments, but only ones
 # authored by github-actions[bot] that carry the marker.
 # It never checks out or executes code from the pull request.
+# workflow_dispatch checks out the dispatched ref (maintainers only), which
+# allows testing workflow changes before they reach the default branch.
 # Optional repo variable BIN_REVIEW_MODEL selects the Copilot model.
 name: "Bin Copilot Review"
 
@@ -35,7 +37,7 @@ jobs:
       - name: Checkout trusted review tools
         uses: actions/checkout@v5
         with:
-          ref: ${{ github.event_name == 'pull_request_target' && github.event.pull_request.base.sha || github.event.repository.default_branch }}
+          ref: ${{ github.event_name == 'pull_request_target' && github.event.pull_request.base.sha || github.sha }}
           persist-credentials: false
 
       - uses: actions/setup-python@v5
