@@ -82,51 +82,65 @@ jobs:
             const bot = (u) => u && u.login === 'github-actions[bot]';
             const mine = (c) => bot(c.user) && c.body && c.body.includes(marker);
 
-            // Remove only this workflow's earlier output (verified by author and marker).
-            const oldComments = await github.paginate(github.rest.issues.listComments, {
-              owner, repo, issue_number, per_page: 100,
-            });
-            for (const c of oldComments.filter(mine)) {
-              await github.rest.issues.deleteComment({ owner, repo, comment_id: c.id });
-            }
-            const oldInline = await github.paginate(github.rest.pulls.listReviewComments, {
-              owner, repo, pull_number: issue_number, per_page: 100,
-            });
-            for (const c of oldInline.filter(mine)) {
-              await github.rest.pulls.deleteReviewComment({ owner, repo, comment_id: c.id });
-            }
-            const oldReviews = await github.paginate(github.rest.pulls.listReviews, {
-              owner, repo, pull_number: issue_number, per_page: 100,
-            });
-            for (const r of oldReviews.filter(mine)) {
-              if (r.body.includes('superseded')) continue;
-              try {
-                await github.rest.pulls.updateReview({
-                  owner, repo, pull_number: issue_number, review_id: r.id,
-                  body: `${marker}\n_Copilot bin/ review superseded by a newer run._`,
-                });
-              } catch (e) {
-                core.warning(`Could not update old review ${r.id}: ${e.message}`);
-              }
-            }
+            const runUrl = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`;
+            const MAX_LEN = 60000; // GitHub rejects review bodies over 65,536 chars
+            const cap = (text) => text.length <= MAX_LEN ? text :
+              text.substring(0, MAX_LEN - 500) + `\n\n... *(truncated, [view the workflow run](${runUrl}))*`;
 
-            if (process.env.HAS_BIN_CHANGES !== 'true' || process.env.REPORT_READY !== 'true') {
+            // Remove only this workflow's earlier output (verified by author and marker),
+            // never the review identified by keepReviewId.
+            const cleanup = async (keepReviewId) => {
+              const oldComments = await github.paginate(github.rest.issues.listComments, {
+                owner, repo, issue_number, per_page: 100,
+              });
+              for (const c of oldComments.filter(mine)) {
+                await github.rest.issues.deleteComment({ owner, repo, comment_id: c.id });
+              }
+              const oldInline = await github.paginate(github.rest.pulls.listReviewComments, {
+                owner, repo, pull_number: issue_number, per_page: 100,
+              });
+              for (const c of oldInline.filter((c) => mine(c) && c.pull_request_review_id !== keepReviewId)) {
+                await github.rest.pulls.deleteReviewComment({ owner, repo, comment_id: c.id });
+              }
+              const oldReviews = await github.paginate(github.rest.pulls.listReviews, {
+                owner, repo, pull_number: issue_number, per_page: 100,
+              });
+              for (const r of oldReviews.filter((r) => mine(r) && r.id !== keepReviewId)) {
+                if (r.body.includes('superseded')) continue;
+                try {
+                  await github.rest.pulls.updateReview({
+                    owner, repo, pull_number: issue_number, review_id: r.id,
+                    body: `${marker}\n_Copilot bin/ review superseded by a newer run._`,
+                  });
+                } catch (e) {
+                  core.warning(`Could not update old review ${r.id}: ${e.message}`);
+                }
+              }
+            };
+
+            if (process.env.HAS_BIN_CHANGES !== 'true') {
+              await cleanup(null);
               return;
             }
-            let body = fs.readFileSync('/tmp/bin-review.md', 'utf8');
-            const MAX_LEN = 60000;
-            if (body.length > MAX_LEN) {
-              const runUrl = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`;
-              body = body.substring(0, MAX_LEN - 500) + `\n\n... *(truncated, [view the workflow run](${runUrl}))*`;
+            if (process.env.REPORT_READY !== 'true') {
+              return;
             }
+            const body = fs.readFileSync('/tmp/bin-review.md', 'utf8');
             const comments = JSON.parse(fs.readFileSync('/tmp/bin-review-comments.json', 'utf8'))
               .map((c) => ({ ...c, body: `${c.body}\n${marker}` }));
-            const review = { owner, repo, pull_number: issue_number, event: 'COMMENT', body: `${marker}\n${body}` };
+            const review = { owner, repo, pull_number: issue_number, event: 'COMMENT' };
+            let created;
             try {
-              await github.rest.pulls.createReview({ ...review, comments });
+              created = await github.rest.pulls.createReview({
+                ...review, body: cap(`${marker}\n${body}`), comments,
+              });
             } catch (e) {
               // Anchoring can still be rejected by the API; keep the findings in the body.
               core.warning(`Inline review failed (${e.message}); posting findings in the review body.`);
               const extra = comments.map((c) => `- \`${c.path}:${c.line}\` — ${c.body.replace(marker, '').trim()}`).join('\n');
-              await github.rest.pulls.createReview({ ...review, body: `${review.body}\n\n${extra}` });
+              created = await github.rest.pulls.createReview({
+                ...review, body: cap(`${marker}\n${body}\n\n${extra}`),
+              });
             }
+            // Only after the replacement review exists is the previous output removed.
+            await cleanup(created.data.id);

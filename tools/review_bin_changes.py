@@ -153,8 +153,15 @@ def diff_right_lines(patch: str) -> set[int]:
     return lines
 
 
-def split_findings(findings: list[dict], file_records: list[dict]) -> tuple[list[dict], list[dict]]:
-    """Split findings into (inline-anchorable, body-only) using the real patches."""
+def split_findings(
+    findings: list[dict], file_records: list[dict], anchor: bool = True
+) -> tuple[list[dict], list[dict]]:
+    """Split findings into (inline-anchorable, body-only) using the real patches.
+
+    With anchor=False nothing is posted inline, so every finding stays in the report.
+    """
+    if not anchor:
+        return [], list(findings)
     visible = {
         f["filename"]: diff_right_lines(f["patch"])
         for f in file_records
@@ -381,7 +388,7 @@ def main() -> int:
         print("::warning::Copilot bin review failed; no findings were posted.")
         error = "Copilot CLI did not return a valid review. Check the workflow logs and retry."
 
-    inline, body_only = split_findings(findings, bin_files)
+    inline, body_only = split_findings(findings, bin_files, anchor=bool(comments_path))
     if comments_path:
         comments_path.write_text(json.dumps([inline_comment(f) for f in inline]), encoding="utf-8")
     report_path.write_text(

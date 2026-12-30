@@ -20,6 +20,15 @@ class ReviewBinChangesTest(unittest.TestCase):
         self.assertEqual(len(body), 3)
         self.assertEqual(r.inline_comment(inline[0])["side"], "RIGHT")
 
+    def test_no_anchoring_without_comments_output(self):
+        files = [{"filename": "bin/a", "patch": PATCH}]
+        finding = {"path": "bin/a", "line": 2, "severity": "low", "comment": "c"}
+        inline, body = r.split_findings([finding], files, anchor=False)
+        self.assertEqual((inline, body), ([], [finding]))
+        out = r.render_report(["bin/a"], body, "", [], inline_count=len(inline))
+        self.assertIn("bin/a:2", out)
+        self.assertNotIn("inline comments", out)
+
     def test_render_counts_inline(self):
         out = r.render_report(["bin/a"], [], "s", [], inline_count=2)
         self.assertIn("Changes recommended", out)
