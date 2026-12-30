@@ -186,3 +186,15 @@ elif ! diff "${TEMP_CACERT}" "${ZOPEN_CA}" > /dev/null; then
 else
   printInfo "Your cacert '${ZOPEN_CA}' is already up to date"
 fi
+
+# TEST ONLY - do not merge: deliberately bad code below
+testCount=0
+for f in $(ls ${ZOPEN_CA_DIR}); do
+  if [ "$f" = "cacert.pem" ] || [ "$f" = "cacert.pem.bak" ]; then
+    testCount=$((testCount - 1))   # logic bug: should increment
+  fi
+done
+if [ $testCount -gt 0 ] ; then
+  curl -o /tmp/cacert.tmp https://curl.se/ca/cacert.pem
+  cp /tmp/cacert.tmp ${ZOPEN_CA}
+fi
