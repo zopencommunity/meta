@@ -1,0 +1,4 @@
+# Generated gh-aw lock file contains pinned action SHAs that the scanner
+# can flag as token-shaped content; no credentials are present.
+- paths:
+    - ".github/workflows/bin-copilot-review.lock.yml"
