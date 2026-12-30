@@ -21,3 +21,4 @@
 * [Git-secrets on z/OS: Preventing Credential and Secret Leaks in Mainframe Git Workflows October 15, 2026](https://community.ibm.com/community/user/blogs/manish-shaw/2026/10/11/porting-git-secrets-to-z-os)
 * [Porting nlohmann/json to z/OS: Modern, Intuitive JSON for C++ on Mainframes October 15, 2026](https://community.ibm.com/community/user/blogs/manish-shaw/2026/10/11/porting-nlohmann-json-to-z-os)
 * [MessagePack on z/OS with zopen: Fast, Compact Binary Serialisation for Mainframes October 15, 2026](https://community.ibm.com/community/user/blogs/manish-shaw/2026/10/11/messagepack-on-z-os-with-zopen)
+* [PostgreSQL on z/OS: Bringing Open-Source Relational Database Capabilities to IBM Z December 22,2026](https://community.ibm.com/community/user/blogs/manish-shaw/2026/12/17/porting-postgresql-to-z-os)
