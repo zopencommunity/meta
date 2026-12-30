@@ -1,4 +1,4 @@
-# Reviews changed bin/** files with GitHub Copilot using the Copilot token secret.
+# Reviews changed bin/** files with GitHub Copilot using the COPILOT_TOKEN_ZOPEN secret.
 #
 # Built-in Copilot code review excludes **/bin/**/* by default. This workflow
 # fills that gap: it runs trusted tools from the PR base commit, reads only the
@@ -58,6 +58,10 @@ jobs:
           REPO: ${{ github.repository }}
           REVIEW_MODEL: ${{ vars.BIN_REVIEW_MODEL }}
         run: |
+          if [ -z "$COPILOT_GITHUB_TOKEN" ]; then
+            echo "::error::Secret COPILOT_TOKEN_ZOPEN is not set or not available to this repository; cannot run the Copilot bin/ review."
+            exit 1
+          fi
           python3 tools/review_bin_changes.py \
             --repo "$REPO" \
             --pr "$PR_NUMBER" \
