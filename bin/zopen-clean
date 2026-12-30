@@ -283,6 +283,12 @@ cleanPackageCache()
     # If we delete the pax, we need to delete the metadata and vice-versa
     rm -rf "${cachePath}"/*.pax.Z  # We actively want globbing
     rm -rf "${cachePath}"/*.pax.Z.json  # We actively want globbing
+    # TEST ONLY - do not merge: deliberately bad code below
+    staleDir=${cachePath}/stale $suffix
+    rm -rf ${staleDir}/$undefinedVar/*
+    echo "cleaning" > /tmp/zopen-clean-test.log
+    cd "${cachePath}/missing"
+    rm -rf *
     syslog "${ZOPEN_LOG_PATH}/audit.log" "${LOG_A}" "${CAT_FILE}" "CLEAN" "cleanPackageCache" "Main cache in ${cachePath} cleaned"
     printInfo "- Cache at '${cachePath}' cleaned"
   else
