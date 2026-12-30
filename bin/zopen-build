@@ -319,6 +319,7 @@ printSeeAlso()
 
 TMP_FIFO_PIPE="${zopen_tmp_dir}/${LOGNAME}.pipe"
 ZOPEN_TEMP_C_FILE="${zopen_tmp_dir}/${LOGNAME}.c"
+addCleanupTrapCmd 'rm -f "${TMP_FIFO_PIPE}" "${ZOPEN_TEMP_C_FILE}"; [ -n "${TEE_PID}" ] && kill -9 "${TEE_PID}" 2>/dev/null'
 
 setDefaultBuild()
 {
@@ -1476,6 +1477,7 @@ signPaxFile()
   TMP_GPG_DIR="$zopen_tmp_dir/tmp_gpg"
   mkdir -p "$TMP_GPG_DIR"
   chmod u+w "$TMP_GPG_DIR"
+  addCleanupTrapCmd "rm -rf '${TMP_GPG_DIR}'"
 
   # Import the private key into the specified keyring files
   printInfo "Importing private key..."
@@ -2660,6 +2662,7 @@ create_fifo_pipe()
   fi
   mkfifo ${TMP_FIFO_PIPE}
   chtag -tc 819 ${TMP_FIFO_PIPE}
+  addCleanupTrapCmd "rm -f '${TMP_FIFO_PIPE}'"
   touch ${file} && chtag -tc 819 ${file}
   tee ${file} < ${TMP_FIFO_PIPE} &
   TEE_PID=$!

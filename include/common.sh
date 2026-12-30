@@ -9,6 +9,8 @@ zopenInitialize()
   fullProcessStartTime=${SECONDS}
   
   # Create the cleanup pipeline and exit handler
+  ZOPEN_CLEANUP_CMDS=""
+  ZOPEN_CLEANUP_OWNER="${BASHPID:-$$}"
   trap "cleanupFunction" EXIT INT TERM QUIT HUP
   
   # Temporary files
@@ -49,28 +51,57 @@ zopenInitialize()
 addCleanupTrapCmd(){
   newcmd=$1
   [ -z "${-%%*x*}" ] && set +x && xtrc="-x" || xtrc=""
-  # Small timing window if the script is killed between the creation
-  # and removal of the temporary file; would be easier if zos sh
-  # didn't have a bug -trap can't be piped/redirected anywhere except
-  # a file like it can in bash or non-zos sh as it seems to create
-  # and run in the subshell before returning trap handler(s)!?!
-  tmpscriptfile="${zopen_tmp_dir}/clean.tmp"
+  # A subshell inherits shell variables but resets signal traps. Detect that
+  # case so the child starts with only its own cleanup commands rather than
+  # running the parent's cleanup actions when the child exits.
+  tmpscriptfile="${zopen_tmp_dir}/clean.$$.tmp"
+  script=""
   trap > "${tmpscriptfile}" 2>&1 && script=$(cat "${tmpscriptfile}")
-  rm "${tmpscriptfile}"
-  if [ -n "${script}" ]; then
-    for trappedSignal in "EXIT" "INT" "TERM" "QUIT" "HUP"; do
-      newtrapcmd=$(echo "${script}" | while read trapcmd; do
-	       sigcmd=$(echo "${trapcmd}" | zossed "s/trap -- \"\(.*\)\" ${trappedSignal}.*/\1/")
-	       [ "${sigcmd}" = "${trapcmd}" ] && continue
-	       printf "%s;%s 2>/dev/null" "${sigcmd}" "${newcmd}" | tr -s ';'
-         break
+  rm -f "${tmpscriptfile}"
+  # Bash subshells inherit the parent's trap listing, unlike z/OS sh where
+  # trap output is empty in a subshell. Reset the cleanup queue only when the
+  # owning process changed (or traps were reset), not on every registration.
+  currentOwner="${BASHPID:-$$}"
+  if [ "${currentOwner}" != "${ZOPEN_CLEANUP_OWNER:-}" ] || [ -z "${script}" ]; then
+    ZOPEN_CLEANUP_CMDS=""
+    ZOPEN_CLEANUP_OWNER="${currentOwner}"
+  fi
+  if [ -n "${ZOPEN_CLEANUP_CMDS}" ]; then
+    ZOPEN_CLEANUP_CMDS="${ZOPEN_CLEANUP_CMDS};${newcmd}"
+  else
+    ZOPEN_CLEANUP_CMDS="${newcmd}"
+  fi
+  # Re-install cleanupFunction for every handled signal without growing the
+  # trap string itself. Keeping the actual cleanup commands in a variable
+  # avoids shell/sed limits on very long trap commands (e.g. clean --all).
+  for trappedSignal in "EXIT" "INT" "TERM" "QUIT" "HUP"; do
+    newtrapcmd=""
+    if [ -n "${script}" ]; then
+      sigcmd=$(echo "${script}" | while IFS= read -r trapcmd; do
+        case "${trapcmd}" in
+          (*" ${trappedSignal}"|*" SIG${trappedSignal}") ;;
+          (*) continue ;;
+        esac
+        handler=$(echo "${trapcmd}" | zossed -n 's/^trap -- "\(.*\)" .*$/\1/p')
+        if [ -z "${handler}" ]; then
+          handler=$(echo "${trapcmd}" | zossed -n "s/^trap -- '\(.*\)' .*$/\1/p")
+        fi
+        if [ -n "${handler}" ]; then
+          printf "%s" "${handler}"
+        fi
+        break
       done
       )
-      if [ -n "${newtrapcmd}" ]; then
-        trap -- "${newtrapcmd}" "${trappedSignal}"
+      if [ -n "${sigcmd}" ]; then
+        case ";${sigcmd};" in
+          (*";cleanupFunction;"*) newtrapcmd="${sigcmd}" ;;
+          (*) newtrapcmd="${sigcmd};cleanupFunction" ;;
+        esac
       fi
-    done
-  fi
+    fi
+    [ -z "${newtrapcmd}" ] && newtrapcmd="cleanupFunction"
+    trap -- "${newtrapcmd}" "${trappedSignal}"
+  done
   [ -n "${xtrc}" ] && set -x
 }
 
@@ -95,6 +126,29 @@ cleanupOnExit()
 
 cleanupFunction()
 {
+  # Never execute an inherited parent queue from a subshell that has not
+  # taken ownership of it (e.g. printError called before any registration).
+  currentOwner="${BASHPID:-$$}"
+  if [ "${currentOwner}" != "${ZOPEN_CLEANUP_OWNER:-}" ]; then
+    return 0
+  fi
+  # z/OS sh keeps $$ unchanged in subshells but resets traps. An empty trap
+  # table therefore identifies an unregistered subshell.
+  if [ -z "${BASHPID:-}" ]; then
+    cleanupTrapFile="${zopen_tmp_dir:-/tmp}/clean.$$.tmp"
+    trap > "${cleanupTrapFile}" 2>&1
+    if [ ! -s "${cleanupTrapFile}" ]; then
+      rm -f "${cleanupTrapFile}"
+      return 0
+    fi
+    rm -f "${cleanupTrapFile}"
+  fi
+  if [ -n "${ZOPEN_CLEANUP_CMDS}" ]; then
+    cleanupCmds="${ZOPEN_CLEANUP_CMDS}"
+    ZOPEN_CLEANUP_CMDS=""
+    eval "${cleanupCmds}" >/dev/null 2>&1
+    unset cleanupCmds
+  fi
   :
 }
 
@@ -158,10 +212,10 @@ diffList()
   needles="$2"
   haystackfile=$(mktempfile "haystack")
   echo "${haystack}" >"${haystackfile}"
-  [ -e "${haystackfile}" ] && addCleanupTrapCmd "rm -rf ${tempdir}"
+  [ -e "${haystackfile}" ] && addCleanupTrapCmd "rm -f '${haystackfile}'"
   needlesfile=$(mktempfile "needles")
   echo "${needles}" >"${needlesfile}"
-  [ -e "${needlesfile}" ] && addCleanupTrapCmd "rm -rf ${needlesfile}"
+  [ -e "${needlesfile}" ] && addCleanupTrapCmd "rm -f '${needlesfile}'"
   diffFile "${needlesfile}" "${haystackfile}"
 }
 
@@ -1021,7 +1075,7 @@ unsymlinkFromSystem()
       touch "${tempDirFile}"
       tempTrash=$(mktempfile "unsymlink" "trash")
       [ -e "${tempTrash}" ] && rm -f "${tempTrash}" >/dev/null 2>&1
-      addCleanupTrapCmd "rm -rf ${tempDirFile}"
+      addCleanupTrapCmd "rm -f '${tempDirFile}' '${tempTrash}'"
       printDebug "Using temporary file ${tempDirFile}"
       printInfo "- Checking ${nfiles} potential links"
       printDebug "Starting spinner..."

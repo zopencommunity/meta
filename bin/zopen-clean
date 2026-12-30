@@ -85,7 +85,7 @@ removeUnusedPackageVersions()
   fi
   
   counterfile=$(mktempfile "clean" ".rupv")
-  addCleanupTrapCmd "rm -f ${counterfile}"
+  addCleanupTrapCmd "rm -f '${counterfile}'"
   cd "${ZOPEN_PKGINSTALL}/${needle}" && zosfind . -name "./*" -prune -type d > "${counterfile}"
   while read repo; do
     printVerbose "Parsing repo: '${repo}' as '${repo#./}'"
@@ -100,11 +100,13 @@ removeUnusedPackageVersions()
         syslog "${ZOPEN_LOG_PATH}/audit.log" "${LOG_A}" "${CAT_FILE},${CAT_PACKAGE},${CAT_REMOVE}" "CLEAN" "cleanUnused" "Removed unused package at ${repo#"${ZOPEN_PKGINSTALL}"/} "
         unusedCount=$((unusedCount + 1 ))
       else
+        rm -f "${counterfile}"
         printError "Logic error - attempt to remove '/';ZOPEN_ROOTFS=${ZOPEN_ROOTFS};ZOPEN_PKGINSTALL=${ZOPEN_PKGINSTALL};needle=${needle};repo=${repo};"
         return 1
       fi
     fi
   done < "${counterfile}"
+  rm -f "${counterfile}"
   if [ -z "${current}" ]; then
     if [ -d "${ZOPEN_ROOTFS}/etc/profiled/${needle}" ]; then
       printInfo "- Removing stale profiled entry for '${needle}'"
@@ -162,7 +164,7 @@ cleanDangling()
   addCleanupTrapCmd "${killph}"
 
   counterfile=$(mktempfile "clean" ".sl")
-  addCleanupTrapCmd "rm -f ${counterfile}"
+  addCleanupTrapCmd "rm -f '${counterfile}'"
   zosfind "${ZOPEN_ROOTFS}" -type l -exec test ! -e {} \; -print > "${counterfile}"
   counter=0
   while IFS= read -r sl; do
@@ -170,6 +172,7 @@ cleanDangling()
     rm -f "${sl}"
     counter=$((counter + 1))
   done < "${counterfile}"
+  rm -f "${counterfile}"
   ${killph} 2> /dev/null # if the timer is not running, the kill will fail
 
   # Remove profiled dotenv shims whose install target no longer exists
@@ -306,9 +309,9 @@ cleanMetadata()
   ${deep} && printInfo "Cleaning zopen metadata"
   if ${verbose} || ${stats}; then
     lsBefore=$(mktempfile "clean" ".metadata")
-    addCleanupTrapCmd "rm -f ${lsBefore}"
+    addCleanupTrapCmd "rm -f '${lsBefore}'"
     lsAfter=$(mktempfile "clean" ".metadata")
-    addCleanupTrapCmd "rm -f ${lsAfter}"
+    addCleanupTrapCmd "rm -f '${lsAfter}'"
     ls "${cachePath}" > "$lsBefore" 2>/dev/null || printError "Unable to generate file listing at ${cachePath}. Check permissions and retry."
   fi
   # Zopen metadata should prefix with the zopen_*
@@ -325,6 +328,7 @@ cleanMetadata()
     elif ${stats}; then
       printInfo "- Removed $countDiff metadata file$( [ "$countDiff" -eq 1 ] || echo s )"
     fi
+    rm -f "${lsBefore}" "${lsAfter}"
   fi
 
 }

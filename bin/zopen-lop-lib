@@ -242,7 +242,9 @@ zopen_rust_cross_compile_on_lop() {
 
   # 2. Create source tarball and push it to LoP
   lop_src_tarball="/tmp/rust_src_$$.tar.gz"
+  command -v addCleanupTrapCmd >/dev/null 2>&1 && addCleanupTrapCmd "rm -f '${lop_src_tarball}' '/tmp/rust_objects_$$.tar.gz' '/tmp/rust_archive_format_$$'"
   tar czf "$lop_src_tarball" -T "$lop_manifest" 2>/dev/null || {
+    rm -f "$lop_src_tarball"
     echo "[ERROR] Failed to create source tarball"
     return 1
   }

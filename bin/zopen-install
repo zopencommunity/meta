@@ -92,6 +92,7 @@ verifySignatureOfPax()
 
   SIGNATURE_FILE="$zopen_tmp_dir/zopen_signedfile.$LOGNAME.$$.asc"
   PUBLIC_KEY_FILE="$zopen_tmp_dir/zopen_scriptpubkey.$LOGNAME.$$.asc"
+  addCleanupTrapCmd "GNUPGHOME='${TMP_GPG_DIR}' gpgconf --kill gpg-agent >/dev/null 2>&1; rm -rf '${TMP_GPG_DIR}' '${SIGNATURE_FILE}' '${PUBLIC_KEY_FILE}'"
   /bin/printf "%b" "$SIGNATURE" | tr -d '"'  > "$SIGNATURE_FILE"
   /bin/printf "%b" "$PUBLIC_KEY" | tr -d '"'  > "$PUBLIC_KEY_FILE"
 
@@ -712,6 +713,7 @@ installPorts()
     mutexReq "zopen" "zopen"
   fi
   caveatsFile=$(mktempfile "caveats")
+  addCleanupTrapCmd "rm -f '${caveatsFile}'"
   echo "${ports}" | xargs | tr ' ' '\n' | while read port; do
     handlePackageInstall "${port}"
   done

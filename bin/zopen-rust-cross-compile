@@ -32,6 +32,39 @@ fi
 # shellcheck disable=SC1090
 . "$ZOPEN_LOP_LIB"
 
+ME=$(basename "$0")
+
+printSyntax() {
+  cat << HELPDOC
+${ME} - mode-aware Rust cross-compilation driver (LoP -> z/OS).
+
+Usage: ${ME} [srcdir]
+
+Options:
+  -h, --help, -?    display this help and exit.
+  --version         print version.
+
+Modes are selected through RUST_CROSS_MODE in the port buildenv:
+  mixed             build Rust on LoP and ship GOFF objects back
+  pure              build on LoP and perform the final link there
+  off               skip Rust cross-compilation
+  auto              infer mode from the port contents
+
+If srcdir is omitted, the current directory is used.
+HELPDOC
+}
+
+case "${1:-}" in
+  -h|--help|-\?)
+    printSyntax
+    exit 0
+    ;;
+  --version)
+    zopen-version "${ME}"
+    exit 0
+    ;;
+esac
+
 main() {
   local srcdir="${1:-.}"
   cd "$srcdir" || {
