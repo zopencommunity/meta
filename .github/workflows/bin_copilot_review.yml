@@ -2,8 +2,12 @@
 #
 # Built-in Copilot code review excludes **/bin/**/* by default. This workflow
 # fills that gap: it runs trusted tools from the PR base commit, reads only the
-# PR file patches through the GitHub API, and posts/updates one sticky comment.
+# PR file patches through the GitHub API, and posts one PR review with inline
+# comments on changed lines (findings that cannot be anchored go in the review
+# body). Each run replaces the previous review's inline comments, but only ones
+# authored by github-actions[bot] that carry the marker.
 # It never checks out or executes code from the pull request.
+# Optional repo variable BIN_REVIEW_MODEL selects the Copilot model.
 name: "Bin Copilot Review"
 
 on:
@@ -58,10 +62,11 @@ jobs:
             --repo "$REPO" \
             --pr "$PR_NUMBER" \
             --output /tmp/bin-review.md \
+            --comments-output /tmp/bin-review-comments.json \
             --github-output "$GITHUB_OUTPUT" \
             ${REVIEW_MODEL:+--model "$REVIEW_MODEL"}
 
-      - name: Post, update, or remove PR comment
+      - name: Post or replace PR review
         if: steps.review.outputs.has_bin_changes != ''
         uses: actions/github-script@v7
         env:
@@ -74,22 +79,38 @@ jobs:
             const marker = '<!-- bin-copilot-review -->';
             const { owner, repo } = context.repo;
             const issue_number = parseInt(process.env.PR_NUMBER, 10);
-            const comments = await github.paginate(github.rest.issues.listComments, {
-              owner,
-              repo,
-              issue_number,
-              per_page: 100,
+            const bot = (u) => u && u.login === 'github-actions[bot]';
+            const mine = (c) => bot(c.user) && c.body && c.body.includes(marker);
+
+            // Remove only this workflow's earlier output (verified by author and marker).
+            const oldComments = await github.paginate(github.rest.issues.listComments, {
+              owner, repo, issue_number, per_page: 100,
             });
-            const existing = comments.find(
-              (comment) => comment.user && comment.user.login === 'github-actions[bot]' && comment.body.includes(marker)
-            );
-            if (process.env.HAS_BIN_CHANGES !== 'true') {
-              if (existing) {
-                await github.rest.issues.deleteComment({ owner, repo, comment_id: existing.id });
-              }
-              return;
+            for (const c of oldComments.filter(mine)) {
+              await github.rest.issues.deleteComment({ owner, repo, comment_id: c.id });
             }
-            if (process.env.REPORT_READY !== 'true') {
+            const oldInline = await github.paginate(github.rest.pulls.listReviewComments, {
+              owner, repo, pull_number: issue_number, per_page: 100,
+            });
+            for (const c of oldInline.filter(mine)) {
+              await github.rest.pulls.deleteReviewComment({ owner, repo, comment_id: c.id });
+            }
+            const oldReviews = await github.paginate(github.rest.pulls.listReviews, {
+              owner, repo, pull_number: issue_number, per_page: 100,
+            });
+            for (const r of oldReviews.filter(mine)) {
+              if (r.body.includes('superseded')) continue;
+              try {
+                await github.rest.pulls.updateReview({
+                  owner, repo, pull_number: issue_number, review_id: r.id,
+                  body: `${marker}\n_Copilot bin/ review superseded by a newer run._`,
+                });
+              } catch (e) {
+                core.warning(`Could not update old review ${r.id}: ${e.message}`);
+              }
+            }
+
+            if (process.env.HAS_BIN_CHANGES !== 'true' || process.env.REPORT_READY !== 'true') {
               return;
             }
             let body = fs.readFileSync('/tmp/bin-review.md', 'utf8');
@@ -98,9 +119,14 @@ jobs:
               const runUrl = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`;
               body = body.substring(0, MAX_LEN - 500) + `\n\n... *(truncated, [view the workflow run](${runUrl}))*`;
             }
-            const fullBody = `${marker}\n${body}`;
-            if (existing) {
-              await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body: fullBody });
-            } else {
-              await github.rest.issues.createComment({ owner, repo, issue_number, body: fullBody });
+            const comments = JSON.parse(fs.readFileSync('/tmp/bin-review-comments.json', 'utf8'))
+              .map((c) => ({ ...c, body: `${c.body}\n${marker}` }));
+            const review = { owner, repo, pull_number: issue_number, event: 'COMMENT', body: `${marker}\n${body}` };
+            try {
+              await github.rest.pulls.createReview({ ...review, comments });
+            } catch (e) {
+              // Anchoring can still be rejected by the API; keep the findings in the body.
+              core.warning(`Inline review failed (${e.message}); posting findings in the review body.`);
+              const extra = comments.map((c) => `- \`${c.path}:${c.line}\` — ${c.body.replace(marker, '').trim()}`).join('\n');
+              await github.rest.pulls.createReview({ ...review, body: `${review.body}\n\n${extra}` });
             }
