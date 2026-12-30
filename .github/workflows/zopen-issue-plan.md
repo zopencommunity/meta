@@ -18,7 +18,7 @@ on:
   roles: all
   reaction: eyes
 
-# Each run uses Copilot requests from the COPILOT_GITHUB_TOKEN owner's seat, so
+# Each run uses Copilot requests from the COPILOT_TOKEN_ZOPEN owner's seat, so
 # only port requests are planned automatically; other issues need a /plan comment.
 if: github.event_name != 'issues' || startsWith(github.event.issue.title, '[New Port]') || startsWith(github.event.issue.title, '[New Python Port]')
 
@@ -36,7 +36,7 @@ permissions:
 
 network: defaults
 
-# COPILOT_GITHUB_TOKEN is a Copilot Free token for now. gh-aw resolves "auto" to
+# COPILOT_TOKEN_ZOPEN is a Copilot Free token for now. gh-aw resolves "auto" to
 # a model Free doesn't include, and Free only accepts gpt-4.1 when a model is
 # named (others are reachable only through Copilot's own auto selection).
 # Switch back to the default once the org pays for Copilot.
