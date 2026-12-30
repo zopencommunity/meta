@@ -70,6 +70,14 @@ def api_get(path: str, token: str) -> object:
         return json.load(response)
 
 
+def get_head_sha(repo: str, pr: int, token: str) -> str:
+    data = api_get(f"/repos/{repo}/pulls/{pr}", token)
+    sha = data.get("head", {}).get("sha") if isinstance(data, dict) else None
+    if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40,64}", sha):
+        raise RuntimeError("could not determine the PR head commit")
+    return sha
+
+
 def get_pr_files(repo: str, pr: int, token: str) -> list[dict]:
     files: list[dict] = []
     page = 1
@@ -146,7 +154,7 @@ def diff_right_lines(patch: str) -> set[int]:
             new = int(header.group(1))
             in_hunk = True
             continue
-        if not in_hunk or row.startswith("\\") or row.startswith("-"):
+        if not in_hunk or not (row.startswith("+") or row.startswith(" ")):
             continue
         lines.add(new)
         new += 1
@@ -335,6 +343,7 @@ def main() -> int:
         comments_path.parent.mkdir(parents=True, exist_ok=True)
         comments_path.write_text("[]", encoding="utf-8")
 
+    head_sha = get_head_sha(args.repo, args.pr, token)
     files = get_pr_files(args.repo, args.pr, token)
     bin_files = [f for f in files if isinstance(f.get("filename"), str) and f["filename"].startswith("bin/")]
     if not bin_files:
@@ -358,7 +367,7 @@ def main() -> int:
         )
         if args.github_output:
             with open(args.github_output, "a", encoding="utf-8") as handle:
-                handle.write("has_bin_changes=true\nfiles_reviewed=0\nreport_ready=true\n")
+                handle.write(f"has_bin_changes=true\nfiles_reviewed=0\nreport_ready=true\nhead_sha={head_sha}\n")
         return 0
 
     instructions = ""
@@ -395,9 +404,15 @@ def main() -> int:
         render_report(reviewed, body_only, summary, notes, error, inline_count=len(inline)),
         encoding="utf-8",
     )
+    ready = "true"
+    if get_head_sha(args.repo, args.pr, token) != head_sha:
+        ready = "false"
+        print("::warning::PR head moved during the review; discarding stale results.")
     if args.github_output:
         with open(args.github_output, "a", encoding="utf-8") as handle:
-            handle.write(f"has_bin_changes=true\nfiles_reviewed={len(reviewed)}\nreport_ready=true\n")
+            handle.write(
+                f"has_bin_changes=true\nfiles_reviewed={len(reviewed)}\nreport_ready={ready}\nhead_sha={head_sha}\n"
+            )
     print(f"Wrote bin/ review for {len(reviewed)} file(s) to {report_path}")
     return 0
 

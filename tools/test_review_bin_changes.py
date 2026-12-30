@@ -9,6 +9,22 @@ class ReviewBinChangesTest(unittest.TestCase):
     def test_diff_right_lines(self):
         self.assertEqual(r.diff_right_lines(PATCH), {1, 2, 3, 4, 11, 12})
 
+    def test_diff_right_lines_ignores_trailing_empty_and_markers(self):
+        self.assertEqual(r.diff_right_lines("@@ -1 +1 @@\n-old\n+new\n"), {1})
+        self.assertEqual(r.diff_right_lines("@@ -1 +1 @@\n-old\n+new\n\\ No newline at end of file\n"), {1})
+
+    def test_get_head_sha(self):
+        sha = "a" * 40
+        orig = r.api_get
+        try:
+            r.api_get = lambda path, token: {"head": {"sha": sha}}
+            self.assertEqual(r.get_head_sha("o/r", 1, "t"), sha)
+            r.api_get = lambda path, token: {"head": {}}
+            with self.assertRaises(RuntimeError):
+                r.get_head_sha("o/r", 1, "t")
+        finally:
+            r.api_get = orig
+
     def test_split_findings(self):
         files = [{"filename": "bin/a", "patch": PATCH}]
 
