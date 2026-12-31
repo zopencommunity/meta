@@ -139,55 +139,122 @@ printSyntax()
 cat << HELPDOC
 ${ME} is a utility to download/install a zopen community package.
 
-Usage: ${ME} [OPION] [PACKAGE]
+Usage: ${ME} [OPTION] [PACKAGE]
   [PACKAGE] is a package to install. Multiple packages can be specified.
 
 Options:
   --all                    download/install all zopen community packages.
-  --cache-only             do not install dependencies.
+                           With --upgrade, upgrade all installed packages.
+  --cache-only             download packages to the zopen cache without
+                           installing them.
   --download-only          download package to current directory.
-  --help                   print this help.
+  -h, --help, -?           print this help.
   --install-or-upgrade     installs the package if not installed,
                            or upgrades the package if installed.
   --bypass-prereq-checks   Ignores pre-req checks
   --bypass-size-checks     Ignores available size checks
-  --local-install          download and unpackage to current directory.
+  --local-install          download and unpackage to current directory, without
+                           linking into the zopen file system.
   --no-deps                do not install dependencies.
-  --no-set-active          do not change the pinned version.
-  --nosymlink              do not integrate into filesystem through
+  --no-set-active          do not change the active version.
+  --no-symlink             do not integrate into filesystem through
                            symlink redirection.
-  -r, --reinstall          reinstall already installed zopen community packages.
+  -r, -reinstall, --reinstall
+                           reinstall already installed zopen community packages.
   --release-line [stable, dev] the release line to build off of.
-  --select                 select a version to install.
+  --select                 select a version for each named package
+                           (dependencies are not prompted).
   --skip-upgrade           do not upgrade.
+  -sv, --skip-verify       do not verify package signatures.
   --force                  force install, bypassing locks.
   -u, --update, --upgrade  updates installed zopen community packages.
   -v, --verbose            print verbose messages.
+  --debug                  print verbose and debug messages.
   --version                print version.
   -y, --yes                automatically answer yes to prompts.
+
+Missing dependencies are listed with the packages and confirmed once, before
+anything is installed.
 
 HELPDOC
 }
 
-installDependencies()
+isInstalled()
+{
+  [ -e "${rootInstallDir}/$1/$1/.releaseinfo" ] || [ -e "${rootInstallDir}/$1/$1/.version" ]
+}
+
+# Prints the dependencies listed in the .runtimedeps member of pax file $1
+readPaxDependencies()
 (
-  name=$1
-  printVerbose "List of dependencies to install: ${dependencies}"
-  skipupgrade_lcl=${skipupgrade}
-  skipupgrade=true
-  skipverify=false;
-  # No pipe into the loop: errors (exit) inside must terminate this function's subshell
-  for dep in $(echo "${dependencies}" | xargs | tr ' ' '\n' | sort); do
-    printVerbose "Removing '${dep}' from dependency queue '${dependencies}'"
-    dependencies=$(echo "${dependencies}" | sed -e "s/${dep}//" | tr -s ' ')
-    handlePackageInstall "${dep}" true || exit $?
-  done
-  skipupgrade=${skipupgrade_lcl}
+  mkdir -p "${depsDir}" && cd "${depsDir}" || exit 1
+  pax -rf "$1" -p p '*/.runtimedeps' > /dev/null 2>&1
+  cat ./*/.runtimedeps 2> /dev/null
+  cd / && rm -rf "${depsDir}"
 )
 
-handlePackageInstall()
+# Adds every missing direct or indirect dependency in ${depQueue} to the plan.
+# Installed dependencies are left alone, but their own dependencies are still
+# checked so that anything missing further down is installed too.
+planDependencies()
+{
+  set -- ${depQueue}
+  walkedNames=" "
+  while [ $# -gt 0 ]; do
+    depSpec=$1
+    shift
+    # "?" marks a dependency read from an already installed package
+    fromInstalled=false
+    case "${depSpec}" in
+      "?"*) fromInstalled=true; depSpec=${depSpec#?} ;;
+    esac
+    depName=$(echo "${depSpec}" | sed -e 's#[=%<>:].*##')
+    case "${plannedNames}${walkedNames}" in
+      *" ${depName} "*) continue ;;
+    esac
+    walkedNames="${walkedNames}${depName} "
+    if isInstalled "${depName}"; then
+      for installedDep in $(cat "${rootInstallDir}/${depName}/${depName}/.runtimedeps" 2> /dev/null); do
+        set -- "$@" "?${installedDep}"
+      done
+    elif ${fromInstalled} && ! jq -e --arg name "${depName}" '.release_data | has($name)' "${JSON_CACHE}" > /dev/null 2>&1; then
+      printWarning "Dependency '${depName}' of an installed package is not in the release index; skipping it."
+    else
+      planPackage "${depSpec}" true || exit $?
+      set -- "$@" ${pkgDeps}
+    fi
+  done
+}
+
+# Asks once for everything in the plan, before anything is installed
+confirmPlan()
+{
+  namedPackages=$(awk -F'|' '$2 == "false" {print $1}' "${planFile}" | xargs)
+  depPackages=$(awk -F'|' '$2 == "true" {print $1}' "${planFile}" | sort | xargs)
+  if [ -n "${namedPackages}" ]; then
+    printInfo "- The following packages will be installed: ${namedPackages}"
+  fi
+  if [ -n "${depPackages}" ]; then
+    printInfo "- The following dependencies will also be installed: ${depPackages}"
+  fi
+  requiredBytes=$(awk -F'|' '{total += $7} END {printf "%.0f", total}' "${planFile}")
+  megabytes=$(echo "scale=2; ${requiredBytes} / (1024 * 1024)" | bc)
+  printInfo "After this operation, ${NC}${HEADERCOLOR}${BOLD}${megabytes} MB${NC} of additional disk space will be used."
+  if ! promptYesOrNo "Do you want to continue?" ${yesToPrompts}; then
+    if ! ${force}; then
+      mutexFree "zopen"
+    fi
+    printInfo "Exiting..."
+    exit 0
+  fi
+}
+
+# Resolves a package, downloads it and, if it is to be installed, adds it to
+# ${planFile} and sets ${pkgDeps} to its runtime dependencies.
+planPackage()
 {
 
+  pkgDeps=""
   fullname="$1"
   isRuntimeDependency=$2
   if [ -z "$isRuntimeDependency" ]; then
@@ -210,12 +277,12 @@ handlePackageInstall()
 
   getAllReleasesFromGithub "${repo}"
 
-  if ${localInstall}; then
-    printVerbose "Local install to current directory"
-    rootInstallDir="${PWD}"
-  else
-    printVerbose "Setting install root to: ${ZOPEN_PKGINSTALL}"
-    rootInstallDir="${ZOPEN_PKGINSTALL}"
+  # --release-line is strict for named packages; a dependency with nothing on
+  # that line is resolved as if the option had not been given.
+  requestedReleaseLine="${releaseLine}"
+  if [ -n "${requestedReleaseLine}" ] && ${isRuntimeDependency} && ! /bin/printf "%s" "${releases}" |
+    jq -e --arg line "${requestedReleaseLine}" 'any(.[]; .tag_name | startswith($line))' > /dev/null 2>&1; then
+    requestedReleaseLine=""
   fi
 
   originalFileVersion=""
@@ -241,6 +308,7 @@ handlePackageInstall()
   fi
 
   releaseMetadata=""
+  asset="" # global: must not carry over from the previous package or dependency
   downloadURL=""
   # Options where the user explicitly sets a version/tag/releaseline currently ignore any configured release-line,
   # either for a previous package install or system default
@@ -261,7 +329,7 @@ handlePackageInstall()
     if [ $? -ne 0 ]; then
       printError "Could not find release tagged '${tagged}' in repo '${repo}'"
     fi
-  elif ${selectVersion}; then
+  elif ${selectVersion} && ! ${isRuntimeDependency}; then
     # Explicitly allow the user to select a release to install; useful if there are broken installs
     # as a known good release can be found, selected and pinned!
     printVerbose "List individual releases and allow selection."
@@ -283,12 +351,8 @@ handlePackageInstall()
     printVerbose "Selecting item ${selection} from array"
     releaseMetadata="$(/bin/printf "%s" "${releases}" | jq -e -r ".[${selection}]")"
 
-  elif [ ! -z "${releaseLine}" ]; then
+  elif [ -n "${requestedReleaseLine}" ]; then
     printVerbose "Install from release line '${releaseLine}' specified"
-    validatedReleaseLine=$(validateReleaseLine "${releaseLine}")
-    if [ -z "${validatedReleaseLine}" ]; then
-      printError "Invalid releaseline specified: '${releaseLine}'; Valid values: DEV or STABLE."
-    fi
     printVerbose "Finding latest asset on the release line"
     releaseMetadata="$(/bin/printf "%s" "${releases}" | jq -e -r '. | map(select(.tag_name | startswith("'${releaseLine}'")))[0]')"
     printVerbose "Use quick check for asset to check for existence of metadata."
@@ -411,7 +475,7 @@ handlePackageInstall()
     if [ "${downloadFileVer}" = "${originalFileVersion}" ]; then
       if ! ${reinstall}; then
         printInfo "${NC}${GREEN}Package ${name} is already installed at the requested version: ${downloadFileVer} and due to the absence of the 'reinstall' flag, will not be reinstalled.${NC}"
-        return
+        return 0
       fi
       printInfo "- Reinstalling version '${downloadFileVer}' of ${name}..."
     fi
@@ -421,15 +485,14 @@ handlePackageInstall()
       printVerbose "No previous version found."
       if ${installOrUpgrade}; then
         printVerbose "Package ${name} was not installed, so installing instead of upgrading."
-      elif ${upgradeInstalled}; then
+      elif ${upgradeInstalled} && ! ${isRuntimeDependency}; then
         printError "Package ${name} can not be upgraded as it is not installed."
-        continue
       fi
       unInstallOldVersion=false
-      printInfo "- Installing ${name}..."
-    elif ${skipupgrade}; then
+      ${cacheOnly} || printInfo "- Installing ${name}..."
+    elif ${skipupgrade} && [ "${downloadFileVer}" != "${originalFileVersion}" ]; then
       printInfo "Package ${name} has a newer release '${downloadFileVer}' but was not specified for an upgrade."
-      continue
+      return 0
     elif ! ${setactive}; then
       printVerbose "Current version '${originalFileVersion}' will remain active."
       unInstallOldVersion=false
@@ -438,12 +501,10 @@ handlePackageInstall()
       if [ -e "${rootInstallDir}/${name}/${name}/.pinned" ]; then
         printWarning "- Version '${originalFileVersion}' has been pinned; upgrade to '${downloadFileVer}' skipped."
         syslog "${ZOPEN_LOG_PATH}/audit.log" "${LOG_A}" "${CAT_PACKAGE},${CAT_INSTALL}" "DOWNLOAD" "handlePackageInstall" "Attempt to change pinned package '${name}' skipped."
-        continue
+        return 0
       else
-        printInfo "- Replacing ${name} version '${originalFileVersion}' with '${downloadFileVer}'"
+        ${cacheOnly} || printInfo "- Replacing ${name} version '${originalFileVersion}' with '${downloadFileVer}'"
         unInstallOldVersion=true
-        currentversiondir=$(cd "${rootInstallDir}/${name}/${name}" && pwd -P)
-        currentlinkfile="${currentversiondir}/.links"
       fi
     fi
   fi
@@ -464,11 +525,9 @@ handlePackageInstall()
   addCleanupTrapCmd "rm -f '${metadataTmp}'"
   if ! runAndLog "curlCmd -f -L '${metadataJSONURL}' -o '${metadataTmp}'" ${redirectToDevNull}; then
     printError "Could not download from ${metadataJSONURL}. Correct any errors and potentially retry."
-    continue
   fi
   if ! { [ -s "${metadataTmp}" ] && jq empty "${metadataTmp}" >/dev/null 2>&1; }; then
     printError "Downloaded metadata from ${metadataJSONURL} is not valid JSON - the server may be temporarily unavailable (eg. a gateway timeout). Retry later."
-    continue
   fi
   mv -f "${metadataTmp}" "${metadataFile}"
   pax=${downloadFile}
@@ -503,13 +562,11 @@ handlePackageInstall()
     addCleanupTrapCmd "rm -f '${downloadTmp}'"
     if ! runAndLog "curlCmd -f -L '${downloadURL}' -o '${downloadTmp}' ${redirectToDevNull}"; then
       printError "Could not download from ${downloadURL}. Correct any errors and potentially retry."
-      continue
     fi
     ${killph} 2> /dev/null # if the timer is not running, the kill will fail
     if ! isValidPax "${downloadTmp}"; then
       rm -f "${downloadTmp}"
       printError "Downloaded file '${pax}' is not a valid compressed pax."
-      continue
     fi
     mv -f "${downloadTmp}" "${pax}"
     syslog "${ZOPEN_LOG_PATH}/audit.log" "${LOG_A}" "${CAT_NETWORK},${CAT_PACKAGE},${CAT_FILE}" "DOWNLOAD" "handlePackageInstall" "Downloaded remote file '${pax}'"
@@ -520,190 +577,212 @@ handlePackageInstall()
 
   if ${downloadOnly}; then
     printVerbose "Pax was downloaded to local dir '${downloadDir}'"
+    return 0
   elif ${cacheOnly}; then
     printVerbose "Pax was downloaded to zopen cache '${downloadDir}'"
-  else
-    printVerbose "Installing ${pax}"
-    installdirname="${name}/${pax%.pax.Z}" # Use full pax name as default
+    return 0
+  fi
 
-    printInfo "- Processing ${pax}..."
-    baseinstalldir="."
-    paxredirect=""
-    if ! ${localInstall}; then
-      baseinstalldir="${rootInstallDir}"
-      paxredirect="-s %[^/]*/%${rootInstallDir}/${installdirname}/%"
-      printVerbose "Non-local install, extracting with '${paxredirect}'"
-    else
-      printInfo "- Local install specified."
-      paxredirect="-s %[^/]*/%${installdirname}/%"
-      printVerbose "Non-local install, extracting with '${paxredirect}'"
+  # Checked while planning, so a failure leaves nothing installed
+  systemPrereqs=$(jq -r '.product.system_prereqs // empty | map(.name) | join(" ")' "${metadataFile}" 2>/dev/null)
+  if ! $bypassPrereqs; then
+    if [ -z "${systemPrereqs}" ]; then
+      systemPrereqs="${systemPrereqs} zos24" # set the min requirement as z/OS 2.4
     fi
- 
-    megabytes=$(echo "scale=2; ${expanded_size} / (1024 * 1024)" | bc)
-    printInfo "After this operation, ${NC}${HEADERCOLOR}${BOLD}${megabytes} MB${NC} of additional disk space will be used."
-    if ! promptYesOrNo "Do you want to continue?" ${yesToPrompts}; then
-      if ! ${force}; then
-        mutexFree "zopen"
-      fi
-      printInfo "Exiting..."
-      exit 0
-    fi
-
-    printVerbose "Check for existing directory for version '${installdirname}'"
-    if [ -d "${baseinstalldir}/${installdirname}" ]; then
-      printInfo "- Clearing existing directory and contents"
-      rm -rf "${baseinstalldir}/${installdirname}"
-    fi
-
-    metadataVersion=$(jq -r '.version_scheme' "${metadataFile}" 2>/dev/null)
-    is_greater=$(echo "$metadataVersion > 0.1" | bc -l)
-
-    if [ "$is_greater" -eq 1 ] && ! $skipverify; then
-      if ! command -v gpg> /dev/null; then
-        skipverify=false;
-        printWarning "GPG is not installed"
+    if [ -n "$systemPrereqs" ]; then
+      if [ ! -r "$ZOPEN_SYSTEM_PREREQ_SCRIPT" ]; then
+        printError "$ZOPEN_SYSTEM_PREREQ_SCRIPT does not exist. Check file permissions and reinstall the meta package or reinitialize the zopen environment. If the error persists, open an issue."
       else
-        verifySignatureOfPax
-      fi
-    fi
-    if ! runLogProgress "pax -rf ${pax} -p p ${paxredirect} ${redirectToDevNull}" "Expanding ${pax}" "Expanded"; then
-       printWarning "Errors unpaxing, package directory state unknown."
-       printWarning "Use zopen alt to select previous version."
-       continue
-    fi
-
-    if ${localInstall}; then
-      rm -f "${pax}"
-    fi
-
-    # Some installation have installation caveats
-    installCaveat=$(jq -r '.product.install_caveats // empty' "${metadataFile}" 2>/dev/null)
-    if [ -n "$installCaveat" ]; then
-      /bin/printf "${NC}${HEADERCOLOR}${BOLD}${name}${NC}:\n ${installCaveat}\n" >> ${caveatsFile}
-    fi
-
-    
-    systemPrereqs=$(jq -r '.product.system_prereqs // empty | map(.name) | join(" ")' "${metadataFile}" 2>/dev/null)
-    if ! $bypassPrereqs; then
-      if [ -z "${systemPrereqs}" ]; then
-        systemPrereqs="${systemPrereqs} zos24" # set the min requirement as z/OS 2.4
-      fi
-      if [ -n "$systemPrereqs" ]; then
-        if [ ! -r "$ZOPEN_SYSTEM_PREREQ_SCRIPT" ]; then
-          printError "$ZOPEN_SYSTEM_PREREQ_SCRIPT does not exist. Check file permissions and reinstall the meta package or reinitialize the zopen environment. If the error persists, open an issue."
-        else
-          . $ZOPEN_SYSTEM_PREREQ_SCRIPT
-          for prereq in $(echo "${systemPrereqs}" | xargs | tr ' ' '\n' | sort -u); do
-            printInfo "- Checking system pre-req requirement $prereq"
-            if command -V "${prereq}" >/dev/null 2>&1; then
-              if ! ( ${prereq} ); then
-                printError "Failed system pre-req check \"$prereq\". If you wish to bypass this, install with --bypass-prereq-checks"
-              fi
-            else
-              printError "Prereq \"$prereq\" does not exist in $ZOPEN_SYSTEM_PREREQ_SCRIPT. Consider upgrading meta or open an issue if it persists."
+        . $ZOPEN_SYSTEM_PREREQ_SCRIPT
+        for prereq in $(echo "${systemPrereqs}" | xargs | tr ' ' '\n' | sort -u); do
+          printInfo "- Checking system pre-req requirement $prereq"
+          if command -V "${prereq}" >/dev/null 2>&1; then
+            if ! ( ${prereq} ); then
+              printError "Failed system pre-req check \"$prereq\". If you wish to bypass this, install with --bypass-prereq-checks"
             fi
-          done
-        fi
+          else
+            printError "Prereq \"$prereq\" does not exist in $ZOPEN_SYSTEM_PREREQ_SCRIPT. Consider upgrading meta or open an issue if it persists."
+          fi
+        done
       fi
+    fi
+  else
+    syslog "${ZOPEN_LOG_PATH}/audit.log" "${LOG_A}" "${CAT_PACKAGE},${CAT_INSTALL}" "BYPASS" "handlePackageInstall" "Bypassing prereq checks ${systemPrereqs} for '${name}'."
+  fi
+
+  if ! ${doNotInstallDeps}; then
+    pkgDeps=$(readPaxDependencies "${downloadDir}/${pax}" | xargs)
+    if [ -n "${pkgDeps}" ]; then
+      printInfo "- ${name} depends on: ${pkgDeps}"
+    fi
+  fi
+  echo "${name}|${isRuntimeDependency}|${pax}|${downloadFileVer}|${installedReleaseLine}|${unInstallOldVersion}|${expanded_size}|${pkgDeps}" >> "${planFile}"
+  plannedNames="${plannedNames}${name} "
+  return 0
+}
+
+# Prints the plan in installation order: each named package followed by its
+# dependencies, depth first
+orderPlan()
+{
+  awk -F'|' '
+    function emit(n,    i, count, dep) {
+      if (n in seen) return
+      seen[n] = 1
+      if (n in entry) print entry[n]
+      count = split(deps[n], dep, " ")
+      for (i = 1; i <= count; i++) {
+        sub(/[=%<>:].*/, "", dep[i])
+        emit(dep[i])
+      }
+    }
+    { entry[$1] = $0; deps[$1] = $8; first[NR] = $1 }
+    END { for (i = 1; i <= NR; i++) emit(first[i]) }
+  ' "${planFile}"
+}
+
+# Installs one entry of the plan; the fields are set by the caller
+installPackage()
+{
+  # A setup script run earlier in this plan (meta's runs "zopen init") may
+  # already have installed this package
+  if ! ${reinstall} && [ "$(cat "${rootInstallDir}/${name}/${name}/.releaseinfo" 2> /dev/null)" = "${downloadFileVer}" ]; then
+    printInfo "Package ${name} is already installed at version ${downloadFileVer}."
+    return 0
+  fi
+  cd "${downloadDir}" || exit
+  metadataFile="${pax}.json"
+  installdirname="${name}/${pax%.pax.Z}" # Use full pax name as default
+  baseinstalldir="${rootInstallDir}"
+  paxredirect="-s %[^/]*/%${rootInstallDir}/${installdirname}/%"
+
+  printInfo "- Processing ${pax}..."
+  if ${localInstall}; then
+    printInfo "- Local install specified."
+  fi
+  printVerbose "Extracting with '${paxredirect}'"
+
+  if ${unInstallOldVersion}; then
+    currentversiondir=$(cd "${rootInstallDir}/${name}/${name}" && pwd -P)
+    currentlinkfile="${currentversiondir}/.links"
+  fi
+
+  printVerbose "Check for existing directory for version '${installdirname}'"
+  if [ -d "${baseinstalldir}/${installdirname}" ]; then
+    printInfo "- Clearing existing directory and contents"
+    rm -rf "${baseinstalldir}/${installdirname}"
+  fi
+
+  metadataVersion=$(jq -r '.version_scheme' "${metadataFile}" 2>/dev/null)
+  is_greater=$(echo "$metadataVersion > 0.1" | bc -l)
+
+  if [ "$is_greater" -eq 1 ] && ! $skipverify; then
+    if ! command -v gpg> /dev/null; then
+      printWarning "GPG is not installed"
     else
-      syslog "${ZOPEN_LOG_PATH}/audit.log" "${LOG_A}" "${CAT_PACKAGE},${CAT_INSTALL}" "BYPASS" "handlePackageInstall" "Bypassing prereq checks ${systemPrereqs} for '${name}'."
+      verifySignatureOfPax
     fi
-    # Let the individual tools emit their own caveats
-    #if [ -d "${baseinstalldir}/${installdirname}/altbin" ]; then
-    #  /bin/printf "${NC}${HEADERCOLOR}${BOLD}${name}${NC}:\n${name} has tools provided under altbin/ that conflict with tools under /bin.\nTo use them set ZOPEN_TOOLSET_OVERRIDE and then re-source the zopen-config.\n" >> ${caveatsFile}
-    #fi
+  fi
+  if ! runLogProgress "pax -rf ${pax} -p p ${paxredirect} ${redirectToDevNull}" "Expanding ${pax}" "Expanded"; then
+    printWarning "Errors unpaxing, package directory state unknown."
+    printWarning "Use zopen alt to select previous version."
+    return 0
+  fi
 
+  if ${localInstall}; then
+    rm -f "${pax}"
+  fi
 
-    if ${setactive}; then
-      if [ -L "${baseinstalldir}/${name}/${name}" ]; then
-        printVerbose "Removing old symlink '${baseinstalldir}/${name}/${name}'"
-        rm -f "${baseinstalldir}/${name}/${name}"
-      fi
-      if ! ln -s "${baseinstalldir}/${installdirname}" "${baseinstalldir}/${name}/${name}"; then
-        printError "Could not create symbolic link name."
-      fi
+  # Some installation have installation caveats
+  installCaveat=$(jq -r '.product.install_caveats // empty' "${metadataFile}" 2>/dev/null)
+  if [ -n "$installCaveat" ]; then
+    /bin/printf "${NC}${HEADERCOLOR}${BOLD}${name}${NC}:\n ${installCaveat}\n" >> ${caveatsFile}
+  fi
+
+  # Let the individual tools emit their own caveats
+  #if [ -d "${baseinstalldir}/${installdirname}/altbin" ]; then
+  #  /bin/printf "${NC}${HEADERCOLOR}${BOLD}${name}${NC}:\n${name} has tools provided under altbin/ that conflict with tools under /bin.\nTo use them set ZOPEN_TOOLSET_OVERRIDE and then re-source the zopen-config.\n" >> ${caveatsFile}
+  #fi
+
+  if ${setactive}; then
+    if [ -L "${baseinstalldir}/${name}/${name}" ]; then
+      printVerbose "Removing old symlink '${baseinstalldir}/${name}/${name}'"
+      rm -f "${baseinstalldir}/${name}/${name}"
+    fi
+    if ! ln -s "${baseinstalldir}/${installdirname}" "${baseinstalldir}/${name}/${name}"; then
+      printError "Could not create symbolic link name."
+    fi
+  fi
+
+  printVerbose "Adding version '${downloadFileVer}' to info file."
+  # Add file version information as a .releaseinfo file
+  echo "${downloadFileVer}" > "${baseinstalldir}/${installdirname}/.releaseinfo"
+
+  # Check for a .version file from the pax - if present good, if not
+  # generate one from the file name as the tag isn't granular enough to really
+  # be used in dependency checks
+  if [ ! -f "${baseinstalldir}/${installdirname}/.version" ]; then
+    echo "${downloadFileVer}" > "${baseinstalldir}/${installdirname}/.version"
+  fi
+
+  printVerbose "Adding releaseline '${installedReleaseLine}' metadata to ${baseinstalldir}/${installdirname}/.releaseline"
+  echo "${installedReleaseLine}" > "${baseinstalldir}/${installdirname}/.releaseline"
+
+  if ${setactive}; then
+    # A local install stays in its directory: nothing is linked into the zopen
+    # file system or added to the profile
+    if ! ${nosymlink} && ! ${localInstall}; then
+      mergeIntoSystem "${name}" "${baseinstalldir}/${installdirname}" "${ZOPEN_ROOTFS}"
+      misrc=$?
+      printVerbose "The merge completed with: ${misrc}"
     fi
 
-    printVerbose "Adding version '${downloadFileVer}' to info file."
-    # Add file version information as a .releaseinfo file
-    echo "${downloadFileVer}" > "${baseinstalldir}/${installdirname}/.releaseinfo"
-
-    # Check for a .version file from the pax - if present good, if not
-    # generate one from the file name as the tag isn't granular enough to really
-    # be used in dependency checks
-    if [ ! -f "${baseinstalldir}/${installdirname}/.version" ]; then
-      echo "${downloadFileVer}" > "${baseinstalldir}/${installdirname}/.version"
-    fi
-
-    printVerbose "Adding releaseline '${installedReleaseLine}' metadata to ${baseinstalldir}/${installdirname}/.releaseline"
-    echo "${installedReleaseLine}" > "${baseinstalldir}/${installdirname}/.releaseline"
-
-    if ${setactive}; then
-      if ! ${nosymlink}; then
-        mergeIntoSystem "${name}" "${baseinstalldir}/${installdirname}" "${ZOPEN_ROOTFS}"
-        misrc=$?
-        printVerbose "The merge completed with: ${misrc}"
-      fi
-
-      printInfo "- Checking for env file."
-      if [ -f "${baseinstalldir}/${name}/${name}/.env" ] || [ -f "${baseinstalldir}/${name}/${name}/.appenv" ]; then
+    printInfo "- Checking for env file."
+    if [ -f "${baseinstalldir}/${name}/${name}/.env" ] || [ -f "${baseinstalldir}/${name}/${name}/.appenv" ]; then
+      if ! ${localInstall}; then
         printInfo "- .env file found, adding to profiled processing."
         writeProfiledDotenv "${name}" \
           "${ZOPEN_PKGINSTALL#"${ZOPEN_ROOTFS}"}/${name}/${name}"
-        # meta's setup runs zopen init --refresh; skip it in a --no-bootstrap rootfs.
-        if [ "${name}" = "meta" ] && [ -f "${ZOPEN_ROOTFS}/etc/zopen/no-bootstrap" ]; then
-          printInfo "- Skipping meta setup for --no-bootstrap rootfs."
-          touch "${baseinstalldir}/${installdirname}/.installed"
-        else
-          printInfo "- Sourcing environment to run any setup."
-          cd "${baseinstalldir}/${name}/${name}" && ./setup.sh
-        fi
       fi
-    fi
-    if ${unInstallOldVersion}; then
-      printVerbose "New version merged; checking for orphaned files from previous version."
-      # This will remove any old symlinks or dirs that might have changed in an upgrade
-      # as the merge process overwrites existing files to point to different version
-      unsymlinkFromSystem "${name}" "${ZOPEN_ROOTFS}" "${currentlinkfile}" "${baseinstalldir}/${name}/${name}/.links"
-    fi
-
-    if ${setactive}; then
-      printVerbose "Marking this version as installed."
-      touch "${baseinstalldir}/${name}/${name}/.active"
-      installedList="${name} ${installedList}"
-      syslog "${ZOPEN_LOG_PATH}/audit.log" "${LOG_A}" "${CAT_INSTALL},${CAT_PACKAGE}" "DOWNLOAD" "handlePackageInstall" "Installed package:'${name}';version:${downloadFileVer};install_dir='${baseinstalldir}/${installdirname}';"
-    fi
-
-    registerInstall "$name" "${downloadFileVer}" "${upgradeInstalled}" ${isRuntimeDependency}
-
-    if ${doNotInstallDeps}; then
-      printInfo "- Skipping dependency installation."
-    elif ${reinstall}; then
-      printVerbose "- Reinstalling so no dependency reinstall (unless explicitly listed)."
-    else
-      printInfo "- Checking for runtime dependencies."
-      printVerbose "Checking for .runtimedeps file."
-      if [ -e "${baseinstalldir}/${name}/${name}/.runtimedeps" ]; then
-        dependencies=$(cat "${baseinstalldir}/${name}/${name}/.runtimedeps")
-      fi
-      printVerbose "Checking for runtime dependencies from the git metadata."
-      if echo "${statusline}" | grep "Runtime Dependencies:" > /dev/null; then
-        gitmetadependencies="$(echo "${statusline}" | sed -e "s#.*Runtime Dependencies:<\/b> ##" -e "s#<br />.*##")"
-        if [ ! "${gitmetadependencies}" = "No dependencies" ]; then
-          dependencies="${dependencies} ${gitmetadependencies}"
-        fi
-      fi
-      dependencies=$(deleteDuplicateEntries "${dependencies}" " ")
-      if [ -n "${dependencies}" ]; then
-        printInfo "- ${name} depends on: ${dependencies}"
-        printInfo "- Installing dependencies."
-        installDependencies "${name}" "${dependencies}" || exit $?
+      # meta's setup runs zopen init --refresh, which acts on the zopen file
+      # system; skip it for a local install and in a --no-bootstrap rootfs.
+      if [ "${name}" = "meta" ] && { ${localInstall} || [ -f "${ZOPEN_ROOTFS}/etc/zopen/no-bootstrap" ]; }; then
+        printInfo "- Skipping meta setup."
+        touch "${baseinstalldir}/${installdirname}/.installed"
       else
-        printInfo "- No runtime dependencies found."
+        printInfo "- Sourcing environment to run any setup."
+        cd "${baseinstalldir}/${name}/${name}" && ./setup.sh
       fi
     fi
-    printInfo "${NC}${GREEN}Successfully installed: ${name}${NC}"
-  fi # (download only)
+  fi
+  if ${unInstallOldVersion} && ! ${localInstall}; then
+    printVerbose "New version merged; checking for orphaned files from previous version."
+    # This will remove any old symlinks or dirs that might have changed in an upgrade
+    # as the merge process overwrites existing files to point to different version
+    unsymlinkFromSystem "${name}" "${ZOPEN_ROOTFS}" "${currentlinkfile}" "${baseinstalldir}/${name}/${name}/.links"
+  fi
+
+  if ${setactive}; then
+    printVerbose "Marking this version as installed."
+    touch "${baseinstalldir}/${name}/${name}/.active"
+    installedList="${name} ${installedList}"
+    syslog "${ZOPEN_LOG_PATH}/audit.log" "${LOG_A}" "${CAT_INSTALL},${CAT_PACKAGE}" "DOWNLOAD" "handlePackageInstall" "Installed package:'${name}';version:${downloadFileVer};install_dir='${baseinstalldir}/${installdirname}';"
+  fi
+
+  registerInstall "$name" "${downloadFileVer}" "${upgradeInstalled}" ${isRuntimeDependency}
+
+  # The plan is built from the same .runtimedeps files, so this only reports a
+  # dependency that could not be read from the pax before installing
+  if ! ${doNotInstallDeps}; then
+    for depSpec in $(cat "${baseinstalldir}/${installdirname}/.runtimedeps" 2> /dev/null); do
+      depName=$(echo "${depSpec}" | sed -e 's#[=%<>:].*##')
+      case "${plannedNames}" in
+        *" ${depName} "*) ;;
+        *) isInstalled "${depName}" || printWarning "${name} needs '${depName}', which was not installed. Run: zopen install ${depName}" ;;
+      esac
+    done
+  fi
+  printInfo "${NC}${GREEN}Successfully installed: ${name}${NC}"
   return 0
 }
 
@@ -715,11 +794,34 @@ installPorts()
     mutexReq "zopen" "zopen"
   fi
   caveatsFile=$(mktempfile "caveats")
-  addCleanupTrapCmd "rm -f '${caveatsFile}'"
-  # No pipe into the loop: an error exit must stop installPorts with its status
-  for port in $(echo "${ports}" | xargs | tr ' ' '\n'); do
-    handlePackageInstall "${port}" || exit $?
+  planFile=$(mktempfile "plan")
+  depsDir=$(mktempfile "deps")
+  # Registered here, not where used: those run in nested subshells
+  addCleanupTrapCmd "rm -rf '${caveatsFile}' '${planFile}' '${planFile}.ordered' '${depsDir}'"
+  : > "${planFile}"
+
+  # Plan every package and dependency before installing any of them
+  plannedNames=" "
+  depQueue=""
+  for port in ${ports}; do
+    portName=$(echo "${port}" | sed -e 's#[=%].*##')
+    case "${plannedNames}" in
+      *" ${portName} "*) continue ;;
+    esac
+    planPackage "${port}" false || exit $?
+    depQueue="${depQueue} ${pkgDeps}"
   done
+  planDependencies
+
+  if [ -s "${planFile}" ]; then
+    confirmPlan
+    orderPlan > "${planFile}.ordered"
+    # The plan is read on fd 3 so that package setup scripts cannot consume it
+    while IFS='|' read -r name isRuntimeDependency pax downloadFileVer installedReleaseLine unInstallOldVersion expanded_size planDeps <&3; do
+      installPackage || exit $?
+    done 3< "${planFile}.ordered"
+  fi
+  rm -f "${planFile}" "${planFile}.ordered"
   if [ -s "${caveatsFile}" ]; then
     printHeader "Installation Caveats"
     cat "${caveatsFile}"
@@ -736,7 +838,7 @@ upgradeInstalled=false
 verbose=false
 debug=false
 selectVersion=false
-setActive=true
+setactive=true
 cacheOnly=false
 downloadOnly=false
 localInstall=false
@@ -772,7 +874,7 @@ while [ $# -gt 0 ]; do
   "--local-install")
     localInstall=true # Install the package into current directory
     ;;
-  "--no-symlink")
+  "--no-symlink" | "--nosymlink")
     nosymlink=true # Do not mesh the package into the file system; leave as stand-alone
     ;;
   "--no-deps")
@@ -782,8 +884,14 @@ while [ $# -gt 0 ]; do
     cacheOnly=true # Download remote pax file to cache only (no install)
     ;;
   "--release-line")
-    shift
-    releaseLine=$(echo "$1" | awk '{print toupper($0)}')
+    if [ $# -gt 1 ]; then
+      shift
+      releaseLine=$(echo "$1" | awk '{print toupper($0)}')
+    fi
+    if [ -z "$(validateReleaseLine "${releaseLine}")" ]; then
+      printSoftError "Invalid releaseline specified: '${releaseLine}'; Valid values: DEV or STABLE."
+      exit 4
+    fi
     ;;
   "--yes" | "-y")
     yesToPrompts=true # Automatically answer 'yes' to any questions
@@ -824,6 +932,10 @@ while [ $# -gt 0 ]; do
     zopen-version ${ME}
     exit 0
     ;;
+  -*)
+    printSoftError "Unknown option '$1'. Run '${ME} --help' to view the available options."
+    exit 4
+    ;;
   *)
     chosenRepos="${chosenRepos} $1"
     ;;
@@ -831,6 +943,12 @@ while [ $# -gt 0 ]; do
   shift
 done
 
+# "--all --upgrade" upgrades everything that is installed
+if ${all} && ${upgradeInstalled} && ! ${installOrUpgrade}; then
+  all=false
+fi
+
+fromInstalledQuery=false
 if [ -z "${chosenRepos}" ]; then
   if ! ${all} && ! ${upgradeInstalled}; then
     printInfo "No ports selected for installation."
@@ -850,6 +968,11 @@ if [ -z "${chosenRepos}" ]; then
     if [ ${zqrc} -ne 0 ]; then
       printError "Query for installed packages unexpectedly failed; zopen-query returned message: '${chosenRepos}'"
     fi
+    if [ -z "$(strtrim "${chosenRepos}")" ]; then
+      printInfo "No installed packages to upgrade."
+      exit 0
+    fi
+    fromInstalledQuery=true
   fi
 fi
 
@@ -880,6 +1003,12 @@ if [ ! -d "${downloadDir}" ]; then
   fi
 fi
 
+if ${localInstall}; then
+  rootInstallDir="${PWD}"
+else
+  rootInstallDir="${ZOPEN_PKGINSTALL}"
+fi
+
 if [ -n "${downloadDir}" ] && [ -d "${downloadDir}" ]; then
   cd "${downloadDir}" || exit
 fi
@@ -895,7 +1024,35 @@ ${killph} 2> /dev/null # if the timer is not running, the kill will fail
 foundPort=false
 installArray=""
 
+chosenRepos=$(strtrim "${chosenRepos}")
+invalidlist=""
+for chosenRepo in $(echo "${chosenRepos}" | tr ',' ' ' | tr -s ' '); do
+  printVerbose "Processing repo: ${chosenRepo}"
+  printVerbose "Stripping any version (%), tag (#) or port suffixes"
+  toolrepo=$(echo "${chosenRepo}" | sed -e 's#%.*##' -e 's#=.*##')
+  toolfound=$(echo "${repo_results}" | awk -vtoolrepo="${toolrepo}" '$0 == toolrepo {print}')
+  if [ "${toolfound}" = "${toolrepo}" ]; then
+    printVerbose "Adding '${chosenRepo}' to the install queue."
+    installArray="${installArray} ${chosenRepo}"
+  else
+    invalidlist=$(/bin/printf "%s %s" "${invalidlist}" "${chosenRepo}")
+  fi
+done
+
+printVerbose "Checking whether any invalid ports were specified."
+if [ -n "${invalidlist}" ]; then
+  if ${fromInstalledQuery}; then
+    # An installed package that is no longer published must not stop an upgrade
+    printWarning "Skipping installed packages that are not in the release index:${invalidlist}"
+  else
+    printSoftError "The following requested port(s) do not exist:\n\t$(echo "${invalidlist}" | tr -s '[:space:]')"
+    printSoftError "Check port name(s), remove any port suffixes and retry command."
+    exit 1
+  fi
+fi
+
 if ${all}; then
+  installArray=""
   if ! ${yesToPrompts}; then
     # Sum up the pax size + expanded size of the latest releases of each port
     spaceRequiredBytes=$(jq '.release_data | to_entries | map(select(.value | length > 0)) | map(.value[0].assets[0]) | reduce .[] as $item ({}; . + {($item.name): (($item.size | tonumber)  + ($item.expanded_size | tonumber))}) | [.[]] | add'  ${JSON_CACHE})
@@ -912,42 +1069,13 @@ if ${all}; then
     if [ ! "xall" = "x${confirmall}" ]; then
       printError "Cancelling full installation."
     fi
+    yesToPrompts=true # confirmed above; do not ask a second time
   fi
   for repo in $(echo ${repo_results}); do
     installArray="${installArray} ${repo}"
   done
-  installArray=$(strtrim "${installArray}")
-else
-  chosenRepos=$(strtrim "${chosenRepos}")
-  invalidlist=""
-  for chosenRepo in $(echo "${chosenRepos}" | tr ',' ' ' | tr -s ' '); do
-    printVerbose "Processing repo: ${chosenRepo}"
-    printVerbose "Stripping any version (%), tag (#) or port suffixes"
-    toolrepo=$(echo "${chosenRepo}" | sed -e 's#%.*##' -e 's#=.*##')
-    toolfound=$(echo "${repo_results}" | awk -vtoolrepo="${toolrepo}" '$0 == toolrepo {print}')
-    if [ "${toolfound}" = "${toolrepo}" ]; then
-      printVerbose "Adding '${chosenRepo}' to the install queue."
-      installArray="${installArray} ${chosenRepo}"
-      printVerbose "Removing valid port from input list."
-      chosenRepos=$(echo "${chosenRepos}" | sed -e "s#^${chosenRepo}\$##")
-    else
-      invalidlist=$(/bin/printf "%s %s" "${invalidlist}" "${chosenRepo}")
-    fi
-  done
 fi
-
-printVerbose "Checking whether any invalid ports were specified."
-if [ -n "${invalidlist}" ]; then
-  printSoftError "The following requested port(s) do not exist:\n\t$(echo "${invalidlist}" | tr -s '[:space:]')"
-  printSoftError "Check port name(s), remove any port suffixes and retry command."
-fi
-
-for item in ${invalidlist}; do
-  if [[ "$(echo $item)" == "$(echo $chosenRepo)" ]]; then
-    #printInfo "item $item chosenrepo $chosenRepo not found Skipping Installation"
-    exit 1
-  fi
-done
+installArray=$(strtrim "${installArray}")
 
 installPorts "${installArray}"
 exit $?

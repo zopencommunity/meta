@@ -222,7 +222,11 @@ printInstalledEntries()
     fi
   fi
   printVerbose "Getting list of symlinks in the package install directory (that point to specific versions)"
-  installedPackages=$(cd "${ZOPEN_PKGINSTALL}" && zosfind  ./*/. ! -name . -prune -type l)
+  installedPackages=""
+  # Without this check the unmatched glob makes find fail when nothing is installed
+  if ls -d "${ZOPEN_PKGINSTALL}"/*/. > /dev/null 2>&1; then
+    installedPackages=$(cd "${ZOPEN_PKGINSTALL}" && zosfind  ./*/. ! -name . -prune -type l)
+  fi
   printVerbose "Packages: ${installedPackages}"
   echo "${installedPackages}" | xargs | tr ' ' '\n' | sort | while read repo; do
     repo="${repo##*/}"
