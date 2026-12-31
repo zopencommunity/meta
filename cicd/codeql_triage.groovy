@@ -10,7 +10,7 @@
 //   NODE_LABEL              : Jenkins node label (default: linux)
 //   GITHUB_TOKEN_CREDENTIAL : Jenkins "secret text" credential ID for a read-only token that can read
 //                             code-scanning alerts (default: GITHUB_TOKEN3)
-//   COPILOT_TOKEN_CREDENTIAL: Jenkins "secret text" credential ID for the Copilot CLI token (default: COPILOT_TOKEN)
+//   COPILOT_TOKEN_CREDENTIAL: Jenkins "secret text" credential ID for the Copilot CLI token (default: COPILOT_TOKEN_ZOPEN)
 // Output:
 //   triage_report.md (summary table + details) archived as a Jenkins artifact
 
@@ -19,7 +19,7 @@ def alert_number        = params.ALERT_NUMBER ?: ""
 def pr_number           = params.PR_NUMBER ?: ""
 def node_label          = params.NODE_LABEL ?: "linux"
 def github_token_cred   = params.GITHUB_TOKEN_CREDENTIAL ?: "GITHUB_TOKEN3"
-def copilot_token_cred  = params.COPILOT_TOKEN_CREDENTIAL ?: "COPILOT_TOKEN"
+def copilot_token_cred  = params.COPILOT_TOKEN_CREDENTIAL ?: "COPILOT_TOKEN_ZOPEN"
 
 node(node_label) {
   try {

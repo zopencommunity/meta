@@ -326,7 +326,7 @@ jobs:
 
       - name: Classify the alerts
         env:
-          COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN || secrets.COPILOT_TOKEN }}
+          COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_TOKEN_ZOPEN }}
         run: |
           # If Copilot is unavailable the script marks every alert "needs review" instead of failing.
           # tools_ref can point at a revision that predates --suggestions-json; pass it only when the
