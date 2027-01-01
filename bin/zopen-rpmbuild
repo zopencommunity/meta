@@ -188,6 +188,7 @@ WRAPPER_EOF
     --define '_gpg_path ${TMP_GPG_DIR}'"
 
   RPM_LIST=$(mktempfile "rpmlist")
+  addCleanupTrapCmd "rm -f '${RPM_LIST}'"
   find "$buildroot/RPMS" -name "*.rpm" -type f > "$RPM_LIST"
 
   if [ ! -s "$RPM_LIST" ]; then

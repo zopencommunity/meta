@@ -41,6 +41,7 @@ printPackageInfo() {
     
     if ${remote_lookup} || [ ! -d "${pkghome}" ]; then
         metadataFile="$zopen_tmp_dir/$LOGNAME.$RANDOM.metadata.json"
+        addCleanupTrapCmd "rm -f '${metadataFile}'"
         printVerbose "Performing remote lookup for package '${package}'"
 
     if [ -z "${JSON_CACHE}" ]; then

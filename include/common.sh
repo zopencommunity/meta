@@ -9,7 +9,14 @@ zopenInitialize()
   fullProcessStartTime=${SECONDS}
   
   # Create the cleanup pipeline and exit handler
-  trap "cleanupFunction" EXIT INT TERM QUIT HUP
+  ZOPEN_CLEANUP_CMDS=""
+  ZOPEN_CLEANUP_OWNER="${BASHPID:-$$}"
+  ZOPEN_UT_EXIT=""
+  ZOPEN_UT_HUP=""
+  ZOPEN_UT_INT=""
+  ZOPEN_UT_QUIT=""
+  ZOPEN_UT_TERM=""
+  zopenInstallTraps
   
   # Temporary files
   for zopen_tmp_dir in "${TMPDIR}" "${TMP}" /tmp; do
@@ -46,56 +53,176 @@ zopenInitialize()
   fi
 }
 
+zopenInstallTraps()
+{
+  # The handlers are fixed strings: user handlers live in ZOPEN_UT_<sig> so
+  # that quoting in them can never corrupt (or drop) our cleanup.
+  trap "zopenTrapHandler EXIT" EXIT
+  trap "set +e; zopenTrapHandler HUP; exit 129" HUP
+  trap "set +e; zopenTrapHandler INT; exit 130" INT
+  trap "set +e; zopenTrapHandler QUIT; exit 131" QUIT
+  trap "set +e; zopenTrapHandler TERM; exit 143" TERM
+  return 0
+}
+
+zopenReturn()
+{
+  return "${1:-0}"
+}
+
+# Read the current trap table into zopenTrapListing (in the current shell).
+zopenReadTraps()
+{
+  zopenTrapListing=""
+  zopenTrapFile="${zopen_tmp_dir:-/tmp}/clean.$$.tmp"
+  trap > "${zopenTrapFile}" 2>/dev/null
+  zopenTrapListing=$(cat "${zopenTrapFile}" 2>/dev/null)
+  rm -f "${zopenTrapFile}"
+  return 0
+}
+
+# A subshell inherits variables but not traps. The trap table is never empty
+# (z/OS sh always lists 'trap -- "" IOERR'), so look for our own handler.
+zopenInheritedQueue()
+{
+  if [ -n "${BASHPID:-}" ]; then
+    [ "${BASHPID}" != "${ZOPEN_CLEANUP_OWNER:-}" ]
+    return $?
+  fi
+  zopenReadTraps
+  case "${zopenTrapListing}" in
+    (*zopenTrapHandler*) return 1 ;;
+  esac
+  return 0
+}
+
+# Decode the handler currently set for signal $1 into zopenTrapUser; empty if
+# there is none or it is ours. z/OS sh lists "handler" with \ " $ ` escaped,
+# bash and dash list 'handler'; eval in a subshell decodes either form and a
+# parse failure simply means the handler is not preserved.
+zopenGetUserTrap()
+{
+  zopenTrapUser=""
+  zopenSq="'"
+  zopenDq='"'
+  while IFS= read -r zopenLine; do
+    case "${zopenLine}" in
+      (*" SIG$1") zopenLine="${zopenLine% SIG$1}" ;;
+      (*" $1") zopenLine="${zopenLine% $1}" ;;
+      (*) continue ;;
+    esac
+    case "${zopenLine}" in
+      (*zopenTrapHandler*|*cleanupFunction*) break ;;
+      ("trap -- "*) zopenLine="${zopenLine#trap -- }" ;;
+      (*) continue ;;
+    esac
+    case "${zopenLine}" in
+      ("${zopenSq}"*|"${zopenDq}"*) ;;
+      (*) break ;;
+    esac
+    zopenDecoded=$(eval "zopenV=${zopenLine}" 2>/dev/null; printf 'x%s' "${zopenV}")
+    zopenTrapUser="${zopenDecoded#x}"
+    break
+  done <<EOF
+${zopenTrapListing}
+EOF
+  return 0
+}
+
+zopenSetUserTrap()
+{
+  case "$1" in
+    (EXIT) ZOPEN_UT_EXIT="$2" ;;
+    (HUP) ZOPEN_UT_HUP="$2" ;;
+    (INT) ZOPEN_UT_INT="$2" ;;
+    (QUIT) ZOPEN_UT_QUIT="$2" ;;
+    (TERM) ZOPEN_UT_TERM="$2" ;;
+  esac
+  return 0
+}
+
+# Trap action: run our cleanup first (so it survives a broken user handler),
+# then any user handler that was registered before ours.
+zopenTrapHandler()
+{
+  zopenHandlerRc=$?
+  cleanupFunction || :
+  case "$1" in
+    (EXIT) zopenUserCmd="${ZOPEN_UT_EXIT}" ;;
+    (HUP) zopenUserCmd="${ZOPEN_UT_HUP}" ;;
+    (INT) zopenUserCmd="${ZOPEN_UT_INT}" ;;
+    (QUIT) zopenUserCmd="${ZOPEN_UT_QUIT}" ;;
+    (TERM) zopenUserCmd="${ZOPEN_UT_TERM}" ;;
+    (*) zopenUserCmd="" ;;
+  esac
+  if [ -n "${zopenUserCmd}" ]; then
+    # Restore $? for the user handler without tripping errexit, and keep a
+    # failing handler from aborting it (some shells apply errexit inside eval
+    # even on the left of ||) or replacing the original status.
+    zopenErrexit=false
+    case "$-" in (*e*) zopenErrexit=true; set +e ;; esac
+    zopenReturn "${zopenHandlerRc}"
+    eval "${zopenUserCmd}" || :
+    if ${zopenErrexit}; then set -e; fi
+  fi
+  return "${zopenHandlerRc}"
+}
+
 addCleanupTrapCmd(){
   newcmd=$1
   [ -z "${-%%*x*}" ] && set +x && xtrc="-x" || xtrc=""
-  # Small timing window if the script is killed between the creation
-  # and removal of the temporary file; would be easier if zos sh
-  # didn't have a bug -trap can't be piped/redirected anywhere except
-  # a file like it can in bash or non-zos sh as it seems to create
-  # and run in the subshell before returning trap handler(s)!?!
-  tmpscriptfile="${zopen_tmp_dir}/clean.tmp"
-  trap > "${tmpscriptfile}" 2>&1 && script=$(cat "${tmpscriptfile}")
-  rm "${tmpscriptfile}"
-  if [ -n "${script}" ]; then
-    for trappedSignal in "EXIT" "INT" "TERM" "QUIT" "HUP"; do
-      newtrapcmd=$(echo "${script}" | while read trapcmd; do
-	       sigcmd=$(echo "${trapcmd}" | zossed "s/trap -- \"\(.*\)\" ${trappedSignal}.*/\1/")
-	       [ "${sigcmd}" = "${trapcmd}" ] && continue
-	       printf "%s;%s 2>/dev/null" "${sigcmd}" "${newcmd}" | tr -s ';'
-         break
-      done
-      )
-      if [ -n "${newtrapcmd}" ]; then
-        trap -- "${newtrapcmd}" "${trappedSignal}"
-      fi
-    done
+  if zopenInheritedQueue; then
+    # First registration in a subshell: start a fresh queue and do not carry
+    # over the parent's cleanups or user traps.
+    ZOPEN_CLEANUP_CMDS=""
+    ZOPEN_CLEANUP_OWNER="${BASHPID:-$$}"
+    ZOPEN_UT_EXIT=""
+    ZOPEN_UT_HUP=""
+    ZOPEN_UT_INT=""
+    ZOPEN_UT_QUIT=""
+    ZOPEN_UT_TERM=""
   fi
-  [ -n "${xtrc}" ] && set -x
-}
-
-# Remove temporaries on exit and report elapsed time
-cleanupOnExit()
-{
-  rv=$?
-  [ -f ${ZOPEN_TEMP_C_FILE} ] && rm -rf ${ZOPEN_TEMP_C_FILE}
-  [ -p ${TMP_FIFO_PIPE} ] && rm -rf ${TMP_FIFO_PIPE}
-  if [ ! -z "${TEE_PID}" ]; then
-    if kill -0 ${TEE_PID} 2> /dev/null; then
-      kill -9 ${TEE_PID}
+  if [ -n "${ZOPEN_CLEANUP_CMDS}" ]; then
+    ZOPEN_CLEANUP_CMDS="${ZOPEN_CLEANUP_CMDS};${newcmd}"
+  else
+    ZOPEN_CLEANUP_CMDS="${newcmd}"
+  fi
+  # Adopt a user trap installed since our handlers were set, then (re)install
+  # the fixed handlers. Cleanup commands live in a variable, not the trap
+  # string. Signal handlers exit so the script stops once cleaned up.
+  zopenReadTraps
+  for trappedSignal in EXIT INT TERM QUIT HUP; do
+    zopenGetUserTrap "${trappedSignal}"
+    if [ -n "${zopenTrapUser}" ]; then
+      zopenSetUserTrap "${trappedSignal}" "${zopenTrapUser}"
     fi
-  fi
-  [ -e "${TMP_GPG_DIR}" ] && rm -rf "${TMP_GPG_DIR}"
-  [ -e "${SIGNATURE_FILE}" ] && rm -rf "${SIGNATURE_FILE}"
-  [ -e "${PUBLIC_KEY_FILE}" ] && rm -rf "${PUBLIC_KEY_FILE}"
-  printElapsedTime info "${0}" ${fullProcessStartTime}
-  trap - EXIT # clear the EXIT trap so that it's not double called
-  exit ${rv}
+  done
+  zopenInstallTraps
+  [ -n "${xtrc}" ] && set -x
+  return 0
 }
 
 cleanupFunction()
 {
-  :
+  # Preserve the exit status of the code that triggered the trap; some shells
+  # use the status of the trap action as the process exit status.
+  cleanupRc=$?
+  # Never execute an inherited parent queue from a subshell that has not
+  # taken ownership of it (e.g. printError called before any registration).
+  if zopenInheritedQueue; then
+    return ${cleanupRc}
+  fi
+  if [ -n "${ZOPEN_CLEANUP_CMDS}" ]; then
+    cleanupCmds="${ZOPEN_CLEANUP_CMDS}"
+    ZOPEN_CLEANUP_CMDS=""
+    # Every queued command must run even if one fails, so suspend errexit.
+    cleanupErrexit=false
+    case "$-" in (*e*) cleanupErrexit=true; set +e ;; esac
+    eval "${cleanupCmds}" >/dev/null 2>&1
+    if ${cleanupErrexit}; then set -e; fi
+    unset cleanupCmds cleanupErrexit
+  fi
+  return ${cleanupRc}
 }
 
 # getParentProcess
@@ -158,10 +285,10 @@ diffList()
   needles="$2"
   haystackfile=$(mktempfile "haystack")
   echo "${haystack}" >"${haystackfile}"
-  [ -e "${haystackfile}" ] && addCleanupTrapCmd "rm -rf ${tempdir}"
+  [ -e "${haystackfile}" ] && addCleanupTrapCmd "rm -f '${haystackfile}'"
   needlesfile=$(mktempfile "needles")
   echo "${needles}" >"${needlesfile}"
-  [ -e "${needlesfile}" ] && addCleanupTrapCmd "rm -rf ${needlesfile}"
+  [ -e "${needlesfile}" ] && addCleanupTrapCmd "rm -f '${needlesfile}'"
   diffFile "${needlesfile}" "${haystackfile}"
 }
 
@@ -195,11 +322,13 @@ mktempfile()
   fi
 }
 
-# Create a temporary directory
+# Create a temporary directory and print its name. Like mktempfile, the caller
+# must schedule the cleanup (addCleanupTrapCmd "rm -rf ..."): this is normally
+# called inside $( ), where a registration would be lost with the subshell.
 mktempdir()
 {
   tempdir=$(mktempfile "$1")
-  [ ! -e "${tempdir}" ] && mkdir "${tempdir}" && addCleanupTrapCmd "rm -rf ${tempdir}" && echo "${tempdir}"
+  [ ! -e "${tempdir}" ] && mkdir "${tempdir}" && echo "${tempdir}"
 }
 
 isPermString()
@@ -845,7 +974,8 @@ mutexFree()
   mutex=$1
   lockdir="${ZOPEN_ROOTFS}/var/lock"
   mutex="${lockdir}/${mutex}"
-  [ -e "${mutex}" ] && rm -f ${mutex}
+  # rm -f succeeds for a missing lock but still reports real removal failures
+  rm -f "${mutex}"
 }
 
 relativePath2()
@@ -1021,7 +1151,7 @@ unsymlinkFromSystem()
       touch "${tempDirFile}"
       tempTrash=$(mktempfile "unsymlink" "trash")
       [ -e "${tempTrash}" ] && rm -f "${tempTrash}" >/dev/null 2>&1
-      addCleanupTrapCmd "rm -rf ${tempDirFile}"
+      addCleanupTrapCmd "rm -f '${tempDirFile}' '${tempTrash}'"
       printDebug "Using temporary file ${tempDirFile}"
       printInfo "- Checking ${nfiles} potential links"
       printDebug "Starting spinner..."
@@ -1257,8 +1387,8 @@ printError()
     printColors "${NC}${RED}${BOLD}***ERROR: ${NC}${RED}${1}${NC}" >&2
   fi
   [ -n "${xtrc}" ] && set -x
-  mutexFree "zopen" # prevent lock from lingering around after an error
-  cleanupFunction
+  mutexFree "zopen" || : # prevent lock from lingering around after an error
+  cleanupFunction || :
   exit 4
 }
 

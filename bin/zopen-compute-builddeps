@@ -71,6 +71,7 @@ if ! mkdir "${tmpdir}"; then
   echo "Unable to create temporary directory for computing transitive closure." >&2
   syntax
 fi
+addCleanupTrapCmd "rm -rf '${tmpdir}'"
 
 if ! cd "${tmpdir}"; then
   echo "Unable to cd into temporary directory ${tmpdir}" >&2

@@ -1473,9 +1473,13 @@ signPaxFile()
   OUTPUT_SIGNATURE="${paxFileName}.asc"
 
   # Create a temporary directory for GPG keyring
-  TMP_GPG_DIR="$zopen_tmp_dir/tmp_gpg"
-  mkdir -p "$TMP_GPG_DIR"
-  chmod u+w "$TMP_GPG_DIR"
+  # Per-process private keyring directory: never shared with another build
+  TMP_GPG_DIR="${zopen_tmp_dir}/zopen_gpg_sign_${LOGNAME}_$$"
+  if ! mkdir "${TMP_GPG_DIR}"; then
+    printError "Failed to create temporary GPG directory: ${TMP_GPG_DIR}"
+  fi
+  chmod 700 "${TMP_GPG_DIR}"
+  addCleanupTrapCmd "rm -rf '${TMP_GPG_DIR}'"
 
   # Import the private key into the specified keyring files
   printInfo "Importing private key..."
@@ -2655,14 +2659,20 @@ getCode()
 create_fifo_pipe()
 {
   file="$1"
-  if [ -p ${TMP_FIFO_PIPE} ]; then
+  if [ -p "${TMP_FIFO_PIPE}" ]; then
     rm ${TMP_FIFO_PIPE}
   fi
-  mkfifo ${TMP_FIFO_PIPE}
+  # Register the removal only once mkfifo succeeded, so a pre-existing
+  # regular file or another build's FIFO is never deleted by us.
+  if ! mkfifo ${TMP_FIFO_PIPE}; then
+    printError "Failed to create FIFO ${TMP_FIFO_PIPE}"
+  fi
   chtag -tc 819 ${TMP_FIFO_PIPE}
+  addCleanupTrapCmd "rm -f '${TMP_FIFO_PIPE}'"
   touch ${file} && chtag -tc 819 ${file}
   tee ${file} < ${TMP_FIFO_PIPE} &
   TEE_PID=$!
+  addCleanupTrapCmd 'if [ -n "${TEE_PID}" ] && kill -0 "${TEE_PID}" 2>/dev/null; then kill -9 "${TEE_PID}" 2>/dev/null; fi'
 }
 
 cleanup()

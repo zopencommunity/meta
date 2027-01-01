@@ -92,6 +92,7 @@ verifySignatureOfPax()
 
   SIGNATURE_FILE="$zopen_tmp_dir/zopen_signedfile.$LOGNAME.$$.asc"
   PUBLIC_KEY_FILE="$zopen_tmp_dir/zopen_scriptpubkey.$LOGNAME.$$.asc"
+  addCleanupTrapCmd "GNUPGHOME='${TMP_GPG_DIR}' gpgconf --kill gpg-agent >/dev/null 2>&1; rm -rf '${TMP_GPG_DIR}' '${SIGNATURE_FILE}' '${PUBLIC_KEY_FILE}'"
   /bin/printf "%b" "$SIGNATURE" | tr -d '"'  > "$SIGNATURE_FILE"
   /bin/printf "%b" "$PUBLIC_KEY" | tr -d '"'  > "$PUBLIC_KEY_FILE"
 
@@ -175,10 +176,11 @@ installDependencies()
   skipupgrade_lcl=${skipupgrade}
   skipupgrade=true
   skipverify=false;
-  echo "${dependencies}" | xargs | tr ' ' '\n' | sort | while read dep; do
+  # No pipe into the loop: errors (exit) inside must terminate this function's subshell
+  for dep in $(echo "${dependencies}" | xargs | tr ' ' '\n' | sort); do
     printVerbose "Removing '${dep}' from dependency queue '${dependencies}'"
     dependencies=$(echo "${dependencies}" | sed -e "s/${dep}//" | tr -s ' ')
-    handlePackageInstall "${dep}" true
+    handlePackageInstall "${dep}" true || exit $?
   done
   skipupgrade=${skipupgrade_lcl}
 )
@@ -695,13 +697,14 @@ handlePackageInstall()
       if [ -n "${dependencies}" ]; then
         printInfo "- ${name} depends on: ${dependencies}"
         printInfo "- Installing dependencies."
-        installDependencies "${name}" "${dependencies}"
+        installDependencies "${name}" "${dependencies}" || exit $?
       else
         printInfo "- No runtime dependencies found."
       fi
     fi
     printInfo "${NC}${GREEN}Successfully installed: ${name}${NC}"
   fi # (download only)
+  return 0
 }
 
 installPorts()
@@ -712,8 +715,10 @@ installPorts()
     mutexReq "zopen" "zopen"
   fi
   caveatsFile=$(mktempfile "caveats")
-  echo "${ports}" | xargs | tr ' ' '\n' | while read port; do
-    handlePackageInstall "${port}"
+  addCleanupTrapCmd "rm -f '${caveatsFile}'"
+  # No pipe into the loop: an error exit must stop installPorts with its status
+  for port in $(echo "${ports}" | xargs | tr ' ' '\n'); do
+    handlePackageInstall "${port}" || exit $?
   done
   if [ -s "${caveatsFile}" ]; then
     printHeader "Installation Caveats"
@@ -945,3 +950,4 @@ for item in ${invalidlist}; do
 done
 
 installPorts "${installArray}"
+exit $?
