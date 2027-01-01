@@ -30,7 +30,7 @@ To update the cacert.pem file, you can use `zopen update-cacert`. This will down
 
 ### zopen install
 
-To download and install the latest software packages, you can use `zopen install`. 
+To download and install the latest software packages, you can use `zopen install`. Any missing dependencies are listed with the packages you asked for, and you are asked to confirm once before anything is installed. Use `-y` to skip the question.
 
 ### zopen list
 To list the available packages, specify no parameters or the `--list` option as follows:
