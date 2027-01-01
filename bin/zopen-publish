@@ -1290,6 +1290,7 @@ publishToPulp() {
   pulp_upload_url=$(normalizePulpUploadUrl "${PULP_URL}")
 
   tmp_dir=$(mktemp -d /tmp/zopen-publish-whl.XXXXXX) || return 1
+  addCleanupTrapCmd "rm -rf '${tmp_dir}'"
   meta_env="${tmp_dir}/wheel.env"
 
   if ! preparePulpWheelMetadata "$meta_env" "$tmp_dir"; then

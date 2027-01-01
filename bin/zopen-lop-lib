@@ -17,6 +17,46 @@
 # This file is a library: it does not execute anything at source time.
 
 # ---------------------------------------------------------------------------
+# Direct execution (e.g. zopen --help/--version checks, zopen-help2man):
+# BASH_SOURCE equals $0 only when run as a script, never when sourced.
+# ---------------------------------------------------------------------------
+if [ -n "${BASH_SOURCE:-}" ] && [ "${BASH_SOURCE}" = "$0" ]; then
+  ZOPEN_LOP_EXEC=true
+else
+  # BASH_SOURCE is not reliable on every shell/launcher; fall back to $0
+  case "$(basename "$0")" in
+    zopen-lop-lib) ZOPEN_LOP_EXEC=true ;;
+    *) ZOPEN_LOP_EXEC=false ;;
+  esac
+fi
+if ${ZOPEN_LOP_EXEC}; then
+  ZOPEN_LOP_ME=$(basename "$0")
+  case "${1:-}" in
+    -h|--help|-\?)
+      cat << HELPDOC
+${ZOPEN_LOP_ME} - shared library for LoP (Linux on Power) cross-compilation.
+
+Usage: source ${ZOPEN_LOP_ME}
+
+This file is meant to be sourced from a port buildenv or from
+zopen-rust-cross-compile; it does nothing when executed.
+
+Options:
+  -h, --help, -?    display this help and exit.
+  --version         print version.
+HELPDOC
+      exit 0
+      ;;
+    --version)
+      zopen-version "${ZOPEN_LOP_ME}"
+      exit 0
+      ;;
+  esac
+  echo "${ZOPEN_LOP_ME} is a library and must be sourced, not executed." >&2
+  exit 1
+fi
+
+# ---------------------------------------------------------------------------
 # Configuration defaults (environment / buildenv may override)
 # ---------------------------------------------------------------------------
 [ -n "${ZOPEN_LOP_LIB_SOURCED:-}" ] && return 0  # guard against double-source
@@ -242,7 +282,19 @@ zopen_rust_cross_compile_on_lop() {
 
   # 2. Create source tarball and push it to LoP
   lop_src_tarball="/tmp/rust_src_$$.tar.gz"
+  lop_tmp_cleanup="rm -f '${lop_src_tarball}' '/tmp/rust_objects_$$.tar.gz' '/tmp/rust_archive_format_$$'"
+  if command -v addCleanupTrapCmd >/dev/null 2>&1; then
+    addCleanupTrapCmd "${lop_tmp_cleanup}"
+  else
+    # Standalone use (common.sh not sourced): install our own traps
+    trap "${lop_tmp_cleanup}" EXIT
+    trap "${lop_tmp_cleanup}; exit 129" HUP
+    trap "${lop_tmp_cleanup}; exit 130" INT
+    trap "${lop_tmp_cleanup}; exit 131" QUIT
+    trap "${lop_tmp_cleanup}; exit 143" TERM
+  fi
   tar czf "$lop_src_tarball" -T "$lop_manifest" 2>/dev/null || {
+    rm -f "$lop_src_tarball"
     echo "[ERROR] Failed to create source tarball"
     return 1
   }

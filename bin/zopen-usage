@@ -348,6 +348,7 @@ if ! data=$(create_datafile); then
 fi
 datafile=$(echo "${data}" | head -n 1)
 datasize=$(echo "${data}" | tail -n 1)
+addCleanupTrapCmd "rm -f '${datafile}' '${datafile}.sorted'"
 
 if $pie; then
   render_pie_chart_awk "zopen environment disk usage" "${datafile}" $use_ansi "${datasize}" 0 20 "Biggest space hogs"
