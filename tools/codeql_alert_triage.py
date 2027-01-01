@@ -39,6 +39,7 @@ MAX_FETCH = 300  # Upper bound on alerts fetched (and compared) per list
 PAGE_SIZE = 100
 MAX_DECLARATIONS = 20  # Declarations/#defines shown per alert
 MAX_IDENTIFIERS = 15  # Identifiers looked up per alert
+MAX_FLAGGED_LINES = 5  # Alerts spanning more lines are not eligible for a one-click suggestion
 REPO_NAME_RE = re.compile(r"^[a-zA-Z0-9_.-]+$")
 IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 SEVERITY_RANK = {"critical": 0, "high": 1, "error": 1, "medium": 2, "warning": 2, "low": 3, "note": 3}
@@ -57,7 +58,8 @@ def get_token(args_token: str | None) -> str:
     return token.strip()
 
 
-def github_request(endpoint: str, token: str) -> tuple[dict | list | None, str | None]:
+def github_request(endpoint: str, token: str, method: str = "GET",
+                   body: dict | None = None) -> tuple[dict | list | None, str | None]:
     url = f"{API}/{endpoint.lstrip('/')}"
     headers = {
         "Accept": "application/vnd.github+json",
@@ -66,8 +68,12 @@ def github_request(endpoint: str, token: str) -> tuple[dict | list | None, str |
     }
     if token:
         headers["Authorization"] = f"Bearer {token}"
+    payload = None
+    if body is not None:
+        payload = json.dumps(body).encode("utf-8")
+        headers["Content-Type"] = "application/json"
 
-    req = urllib.request.Request(url, headers=headers)
+    req = urllib.request.Request(url, data=payload, headers=headers, method=method)
     ctx = None
     cert_path = Path(__file__).resolve().parent.parent / "cacert.pem"
     if cert_path.exists():
@@ -77,7 +83,7 @@ def github_request(endpoint: str, token: str) -> tuple[dict | list | None, str |
     try:
         with urllib.request.urlopen(req, timeout=30, context=ctx) as resp:
             data = resp.read()
-            return json.loads(data.decode("utf-8")), None
+            return json.loads(data.decode("utf-8") or "{}"), None
     except urllib.error.HTTPError as e:
         msg = f"HTTP {e.code} ({e.reason})"
         sys.stderr.write(f"HTTPError {e.code} fetching {url}: {e.reason}\n")
@@ -180,29 +186,91 @@ def parse_repo_name(raw_repo: str) -> tuple[str, str]:
     return ORG, raw
 
 
-def parse_slash_command_args(comment_body: str) -> tuple[str | None, int | None]:
-    """Extract repo name and optional alert number from a slash command comment.
+def normalize_repo_name(repo_name: str) -> str:
+    """Add the 'port' suffix to short names ('curl' -> 'curlport'); 'meta' is left alone."""
+    if repo_name.lower().endswith("port") or repo_name.lower() == "meta":
+        return repo_name
+    return f"{repo_name}port"
+
+
+def normalize_alert_path(path: str, repo: str) -> str:
+    """Normalize file paths by removing leading './' and redundant '<repo>/' prefixes."""
+    cleaned = path.strip()
+    # Strip only literal "./" segments; lstrip("./") would also eat the dots of ".github/".
+    while cleaned.startswith("./"):
+        cleaned = cleaned[2:]
+    cleaned = cleaned.lstrip("/")
+    prefix = f"{repo}/"
+    if cleaned.lower().startswith(prefix.lower()):
+        return cleaned[len(prefix):]
+    return cleaned
+
+
+def parse_slash_command_args(comment_body: str) -> tuple[str | None, int | None, int | None]:
+    """Extract repo name, optional alert number, and optional PR number from a slash command comment.
     Example:
       /codeql curlport
       /analyze-codeql zopencommunity/curlport 42
       /codeql alert:15
+      /codeql curlport pr:42
+      /codeql curlport --pr 42
+    Returns:
+      (repo, alert_no, pr_no)
     """
     cleaned = re.sub(r"^/(?:analyze-codeql|codeql|triage-security)\s*", "", comment_body.strip(), flags=re.IGNORECASE)
     parts = cleaned.split()
     repo = None
     alert_no = None
+    pr_no = None
 
-    for part in parts:
-        if part.startswith("alert:") or part.startswith("#"):
+    idx = 0
+    while idx < len(parts):
+        part = parts[idx]
+        if part in ("--pr", "-p") and idx + 1 < len(parts) and parts[idx + 1].isdigit():
+            pr_no = int(parts[idx + 1])
+            idx += 2
+            continue
+        if part.startswith("--pr="):
+            val = part.split("=", 1)[1]
+            if val.isdigit():
+                pr_no = int(val)
+            idx += 1
+            continue
+        if part in ("--alert", "--alert-number", "-a") and idx + 1 < len(parts) and parts[idx + 1].isdigit():
+            alert_no = int(parts[idx + 1])
+            idx += 2
+            continue
+        if part.startswith("--alert=") or part.startswith("--alert-number="):
+            val = part.split("=", 1)[1]
+            if val.isdigit():
+                alert_no = int(val)
+            idx += 1
+            continue
+        if part.lower().startswith("pr:") or part.lower().startswith("pr#"):
+            num_str = re.sub(r"[^\d]", "", part)
+            if num_str.isdigit():
+                pr_no = int(num_str)
+            idx += 1
+            continue
+        if part.lower().startswith("alert:") or part.startswith("#"):
             num_str = re.sub(r"[^\d]", "", part)
             if num_str.isdigit():
                 alert_no = int(num_str)
-        elif part.isdigit():
-            alert_no = int(part)
-        elif not repo and re.match(r"^[a-zA-Z0-9_.-]+(?:/[a-zA-Z0-9_.-]+)?$", part):
+            idx += 1
+            continue
+        if part.isdigit():
+            if alert_no is None:
+                alert_no = int(part)
+            idx += 1
+            continue
+        # Options (e.g. a dangling "--pr") are never a repository name.
+        if not repo and not part.startswith("-") and re.match(r"^[a-zA-Z0-9_.-]+(?:/[a-zA-Z0-9_.-]+)?$", part):
             repo = part
+            idx += 1
+            continue
+        idx += 1
 
-    return repo, alert_no
+    return repo, alert_no, pr_no
 
 
 def fetch_alerts(owner: str, repo: str, token: str, ref: str | None = None,
@@ -280,10 +348,11 @@ def write_alerts_json(path: str, owner: str, repo: str, pr: int | None, notes: l
             "rule_id": rule.get("id", "unknown-rule"),
             "title": rule.get("description") or rule.get("name") or rule.get("id", "unknown-rule"),
             "severity": alert_severity(alert),
-            "path": loc.get("path", ""),
+            "path": normalize_alert_path(loc.get("path", ""), repo),
             "start_line": loc.get("start_line", 1),
             "end_line": loc.get("end_line", loc.get("start_line", 1)),
             "origin": alert.get("_origin"),
+            "flagged_text": alert.get("_flagged_text"),
         })
     json_path = Path(path)
     json_path.parent.mkdir(parents=True, exist_ok=True)
@@ -322,11 +391,13 @@ def main() -> int:
         try:
             ctx = json.loads(args.aw_context)
             if "comment_body" in ctx:
-                parsed_repo, parsed_alert = parse_slash_command_args(ctx["comment_body"])
+                parsed_repo, parsed_alert, parsed_pr = parse_slash_command_args(ctx["comment_body"])
                 if parsed_repo and not target_repo:
                     target_repo = parsed_repo
                 if parsed_alert and not alert_no:
                     alert_no = parsed_alert
+                if parsed_pr and not pr:
+                    pr = parsed_pr
             if "item_number" in ctx and not issue_number:
                 issue_number = str(ctx["item_number"])
         except Exception as e:
@@ -337,9 +408,8 @@ def main() -> int:
         return 1
 
     owner, repo_name = parse_repo_name(target_repo)
-    if not repo_name.endswith("port") and "/" not in target_repo and repo_name != "meta":
-        # If user passed "curl", check if "curlport" exists
-        repo_name = f"{repo_name}port"
+    # If user passed "curl" or "zopencommunity/curl", normalize to "curlport"
+    repo_name = normalize_repo_name(repo_name)
 
     out_path = Path(args.output)
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -419,8 +489,8 @@ def main() -> int:
             alerts_data.sort(key=lambda a: (a.get("_origin") != "new",
                                             SEVERITY_RANK.get(alert_severity(a).lower(), 2)))
             if len(alerts_data) > args.max_alerts:
-                notes.append(f"{len(alerts_data)} open alerts found; only the first {args.max_alerts} "
-                             "(new first, then by severity) were triaged. Re-run with --max-alerts or --alert-number for the rest.")
+                notes.append(f"Showing the {args.max_alerts} most severe of {len(alerts_data)} open alerts. "
+                             "To check a specific one, run the workflow with its alert number.")
                 alerts_data = alerts_data[:args.max_alerts]
 
     # Build facts document
@@ -488,6 +558,7 @@ def main() -> int:
         commit_sha = most_recent.get("commit_sha", "")
         msg = most_recent.get("message", {}).get("text", "")
         origin = alert.get("_origin")
+        display_path = normalize_alert_path(file_path, repo_name) if file_path else ""
 
         lines.append(f"### Alert #{num}: `{rule_id}` ({severity.upper()})")
         lines.append(f"- **Alert Link:** [{owner}/{repo_name} #{num}]({html_url})")
@@ -497,7 +568,7 @@ def main() -> int:
             lines.append(f"- **CWE:** {', '.join(cwe_list)}")
         if origin:
             lines.append(f"- **Origin:** {origin} (relative to the default branch)")
-        lines.append(f"- **Location:** `{file_path}` (Lines {start_line}-{end_line})")
+        lines.append(f"- **Location:** `{display_path or file_path}` (Lines {start_line}-{end_line})")
         if commit_sha:
             lines.append(f"- **Scanned commit:** `{commit_sha[:12]}` (source below is read at this commit)")
         lines.append("")
@@ -506,11 +577,15 @@ def main() -> int:
         code_snippet = None
         declarations: list[tuple[str, int, str]] = []
         if file_path:
-            file_content = fetch_raw_file(owner, repo_name, file_path, [commit_sha, ref], token)
-            if file_content is None and file_path.startswith(f"{repo_name}/"):
-                # The scan workflow clones the port repo into ./<repo>/, so alert paths carry that prefix.
-                file_content = fetch_raw_file(owner, repo_name, file_path[len(repo_name) + 1:], [commit_sha, ref], token)
+            norm_path = normalize_alert_path(file_path, repo_name)
+            file_content = fetch_raw_file(owner, repo_name, norm_path, [commit_sha, ref], token)
+            if file_content is None and norm_path != file_path:
+                file_content = fetch_raw_file(owner, repo_name, file_path, [commit_sha, ref], token)
             if file_content:
+                if end_line - start_line < MAX_FLAGGED_LINES:
+                    # The exact flagged lines, so a proposed replacement can be checked against them.
+                    flagged = file_content.splitlines()[start_line - 1:end_line]
+                    alert["_flagged_text"] = "\n".join(flagged) if flagged else None
                 code_snippet = extract_code_snippet(file_content, start_line, end_line)
                 declarations = find_declarations(file_content, start_line, end_line)
 
