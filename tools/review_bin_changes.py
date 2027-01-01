@@ -4,7 +4,9 @@
 This is a companion to GitHub Copilot code review, which excludes **/bin/**/*
 by default. The script reads the PR file list and patches through the GitHub
 API, sends only those bin/ diffs to Copilot CLI with tools disabled, validates
-the JSON response, and renders a Markdown report suitable for a PR comment.
+the JSON response, and renders a Markdown review body plus inline comments for
+findings that sit on lines present in the PR diff. Findings that cannot be
+anchored to a diff line are kept in the review body.
 
 It never checks out or executes code from the pull request.
 """
@@ -24,9 +26,9 @@ import urllib.request
 
 API = "https://api.github.com"
 SEVERITIES = ("high", "medium", "low")
-MAX_DIFF_CHARS = 120_000
-MAX_FILES = 80
-MAX_PATCH_CHARS = 20_000
+MAX_DIFF_CHARS = 300_000
+MAX_FILES = 150
+MAX_PATCH_CHARS = 50_000
 MAX_FINDINGS = 40
 
 PROMPT = """You are a senior shell and z/OS UNIX reviewer for the zopen community.
@@ -66,6 +68,14 @@ def api_get(path: str, token: str) -> object:
     )
     with urllib.request.urlopen(request, timeout=30) as response:
         return json.load(response)
+
+
+def get_head_sha(repo: str, pr: int, token: str) -> str:
+    data = api_get(f"/repos/{repo}/pulls/{pr}", token)
+    sha = data.get("head", {}).get("sha") if isinstance(data, dict) else None
+    if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40,64}", sha):
+        raise RuntimeError("could not determine the PR head commit")
+    return sha
 
 
 def get_pr_files(repo: str, pr: int, token: str) -> list[dict]:
@@ -133,6 +143,58 @@ def build_diff(file_records: list[dict]) -> tuple[str, list[str], list[str], lis
     return "\n".join(chunks), reviewed, omitted, notes
 
 
+def diff_right_lines(patch: str) -> set[int]:
+    """Return new-file line numbers visible in a unified diff patch."""
+    lines: set[int] = set()
+    new = 0
+    in_hunk = False
+    for row in patch.split("\n"):
+        header = re.match(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@", row)
+        if header:
+            new = int(header.group(1))
+            in_hunk = True
+            continue
+        if not in_hunk or not (row.startswith("+") or row.startswith(" ")):
+            continue
+        lines.add(new)
+        new += 1
+    return lines
+
+
+def split_findings(
+    findings: list[dict], file_records: list[dict], anchor: bool = True
+) -> tuple[list[dict], list[dict]]:
+    """Split findings into (inline-anchorable, body-only) using the real patches.
+
+    With anchor=False nothing is posted inline, so every finding stays in the report.
+    """
+    if not anchor:
+        return [], list(findings)
+    visible = {
+        f["filename"]: diff_right_lines(f["patch"])
+        for f in file_records
+        if isinstance(f.get("filename"), str) and isinstance(f.get("patch"), str)
+    }
+    inline: list[dict] = []
+    body_only: list[dict] = []
+    for finding in findings:
+        if finding["line"] and finding["line"] in visible.get(finding["path"], set()):
+            inline.append(finding)
+        else:
+            body_only.append(finding)
+    return inline, body_only
+
+
+def inline_comment(finding: dict) -> dict:
+    labels = {"high": "🔴 High", "medium": "🟠 Medium", "low": "🟡 Low"}
+    return {
+        "path": finding["path"],
+        "line": finding["line"],
+        "side": "RIGHT",
+        "body": f"**{labels[finding['severity']]}** — {_md(finding['comment'])}",
+    }
+
+
 def parse_json_reply(text: str) -> dict:
     start, end = text.find("{"), text.rfind("}")
     if start < 0 or end < start:
@@ -143,15 +205,43 @@ def parse_json_reply(text: str) -> dict:
     return data
 
 
-def ask_copilot(prompt: str, model: str | None) -> dict:
-    command = [os.environ.get("COPILOT_BIN", "copilot"), "-s", "--no-color", "--available-tools"]
-    if model:
-        command += ["--model", model]
-    with tempfile.TemporaryDirectory() as empty:
+MODEL_PATTERNS = (
+    re.compile(r'"(?:selected_?[Mm]odel|model)"\s*:\s*"([A-Za-z0-9][A-Za-z0-9._:/-]{1,80})"'),
+    re.compile(r"\bmodel(?:\s+(?:name|id))?\s*[:=]\s*\"?([A-Za-z0-9][A-Za-z0-9._:/-]{1,80})"),
+)
+
+
+def detect_model(log_dir: str) -> str:
+    """Best-effort: find the model the CLI reported in its log files."""
+    counts: dict[str, int] = {}
+    for path in sorted(Path(log_dir).rglob("*")):
+        if not path.is_file():
+            continue
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for pattern in MODEL_PATTERNS:
+            for name in pattern.findall(text):
+                counts[name] = counts.get(name, 0) + 1
+    return max(counts, key=counts.get) if counts else ""
+
+
+def ask_copilot(prompt: str, model: str | None) -> tuple[dict, str]:
+    """Run the Copilot CLI; returns (parsed reply, model name or '' if unknown)."""
+    with tempfile.TemporaryDirectory() as empty, tempfile.TemporaryDirectory() as log_dir:
+        command = [
+            os.environ.get("COPILOT_BIN", "copilot"),
+            "-s", "--no-color", "--available-tools",
+            "--log-dir", log_dir, "--log-level", "info",
+        ]
+        if model:
+            command += ["--model", model]
         result = subprocess.run(command, input=prompt, capture_output=True, text=True, timeout=900, cwd=empty)
+        used = model or detect_model(log_dir)
     if result.returncode != 0:
         raise RuntimeError(f"copilot exited {result.returncode}: {result.stderr.strip()[-800:]}")
-    return parse_json_reply(result.stdout)
+    return parse_json_reply(result.stdout), used
 
 
 def clean_text(value: object, limit: int) -> str:
@@ -210,6 +300,7 @@ def render_report(
     notes: list[str],
     error: str = "",
     skipped: bool = False,
+    inline_count: int = 0,
 ) -> str:
     lines = ["## Copilot review: `bin/` changes", ""]
     if error:
@@ -221,7 +312,7 @@ def render_report(
             lines += [f"> ⚠️ {_md(note)}", ""]
         return "\n".join(lines)
 
-    if findings:
+    if findings or inline_count:
         lines += ["### 🟡 Changes recommended", ""]
     else:
         lines += ["### 🟢 No issues found", ""]
@@ -235,6 +326,8 @@ def render_report(
     for note in notes:
         lines += [f"> ⚠️ {_md(note)}", ""]
 
+    if inline_count:
+        lines += [f"{inline_count} finding(s) are posted as inline comments on the changed lines.", ""]
     labels = {"high": "🔴 High", "medium": "🟠 Medium", "low": "🟡 Low"}
     for severity in SEVERITIES:
         group = [f for f in findings if f["severity"] == severity]
@@ -254,6 +347,7 @@ def main() -> int:
     parser.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", ""), help="owner/repo")
     parser.add_argument("--pr", type=int, default=int(os.environ.get("PR_NUMBER", "0") or "0"), help="PR number")
     parser.add_argument("--output", required=True, help="Markdown report output path")
+    parser.add_argument("--comments-output", help="Write inline review comments (JSON list) to this path")
     parser.add_argument("--github-output", help="Append has_bin_changes/files_reviewed/report_ready to this GITHUB_OUTPUT file")
     parser.add_argument("--model", default=os.environ.get("BIN_REVIEW_MODEL") or None, help="Copilot model override")
     args = parser.parse_args()
@@ -272,7 +366,12 @@ def main() -> int:
 
     report_path = Path(args.output)
     report_path.parent.mkdir(parents=True, exist_ok=True)
+    comments_path = Path(args.comments_output) if args.comments_output else None
+    if comments_path:
+        comments_path.parent.mkdir(parents=True, exist_ok=True)
+        comments_path.write_text("[]", encoding="utf-8")
 
+    head_sha = get_head_sha(args.repo, args.pr, token)
     files = get_pr_files(args.repo, args.pr, token)
     bin_files = [f for f in files if isinstance(f.get("filename"), str) and f["filename"].startswith("bin/")]
     if not bin_files:
@@ -296,7 +395,7 @@ def main() -> int:
         )
         if args.github_output:
             with open(args.github_output, "a", encoding="utf-8") as handle:
-                handle.write("has_bin_changes=true\nfiles_reviewed=0\nreport_ready=true\n")
+                handle.write(f"has_bin_changes=true\nfiles_reviewed=0\nreport_ready=true\nhead_sha={head_sha}\n")
         return 0
 
     instructions = ""
@@ -315,21 +414,35 @@ def main() -> int:
 
     error = ""
     summary = ""
+    used_model = ""
     findings: list[dict] = []
     try:
         if not os.environ.get("COPILOT_GITHUB_TOKEN"):
             raise RuntimeError("COPILOT_GITHUB_TOKEN/COPILOT_TOKEN secret is not configured")
-        raw = ask_copilot(prompt, args.model)
+        raw, used_model = ask_copilot(prompt, args.model)
+        print(f"Copilot model used: {used_model or 'not reported by the CLI'}")
         summary, findings = validate_review(raw, set(reviewed))
     except (RuntimeError, ValueError, subprocess.SubprocessError, OSError) as exc:
         sys.stderr.write(f"Copilot bin review failed: {exc}\n")
         print("::warning::Copilot bin review failed; no findings were posted.")
         error = "Copilot CLI did not return a valid review. Check the workflow logs and retry."
 
-    report_path.write_text(render_report(reviewed, findings, summary, notes, error), encoding="utf-8")
+    inline, body_only = split_findings(findings, bin_files, anchor=bool(comments_path))
+    if comments_path:
+        comments_path.write_text(json.dumps([inline_comment(f) for f in inline]), encoding="utf-8")
+    report = render_report(reviewed, body_only, summary, notes, error, inline_count=len(inline))
+    if used_model and not error:
+        report += f"\n<sub>Model: `{_md(used_model)}`</sub>\n"
+    report_path.write_text(report, encoding="utf-8")
+    ready = "true"
+    if get_head_sha(args.repo, args.pr, token) != head_sha:
+        ready = "false"
+        print("::warning::PR head moved during the review; discarding stale results.")
     if args.github_output:
         with open(args.github_output, "a", encoding="utf-8") as handle:
-            handle.write(f"has_bin_changes=true\nfiles_reviewed={len(reviewed)}\nreport_ready=true\n")
+            handle.write(
+                f"has_bin_changes=true\nfiles_reviewed={len(reviewed)}\nreport_ready={ready}\nhead_sha={head_sha}\n"
+            )
     print(f"Wrote bin/ review for {len(reviewed)} file(s) to {report_path}")
     return 0
 

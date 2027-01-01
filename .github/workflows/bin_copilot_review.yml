@@ -1,9 +1,15 @@
-# Reviews changed bin/** files with GitHub Copilot using the Copilot token secret.
+# Reviews changed bin/** files with GitHub Copilot using the COPILOT_TOKEN_ZOPEN secret.
 #
 # Built-in Copilot code review excludes **/bin/**/* by default. This workflow
 # fills that gap: it runs trusted tools from the PR base commit, reads only the
-# PR file patches through the GitHub API, and posts/updates one sticky comment.
+# PR file patches through the GitHub API, and posts one PR review with inline
+# comments on changed lines (findings that cannot be anchored go in the review
+# body). Each run replaces the previous review's inline comments, but only ones
+# authored by github-actions[bot] that carry the marker.
 # It never checks out or executes code from the pull request.
+# workflow_dispatch checks out the dispatched ref (maintainers only), which
+# allows testing workflow changes before they reach the default branch.
+# Optional repo variable BIN_REVIEW_MODEL selects the Copilot model.
 name: "Bin Copilot Review"
 
 on:
@@ -31,7 +37,7 @@ jobs:
       - name: Checkout trusted review tools
         uses: actions/checkout@v5
         with:
-          ref: ${{ github.event_name == 'pull_request_target' && github.event.pull_request.base.sha || github.event.repository.default_branch }}
+          ref: ${{ github.event_name == 'pull_request_target' && github.event.pull_request.base.sha || github.sha }}
           persist-credentials: false
 
       - uses: actions/setup-python@v5
@@ -54,53 +60,101 @@ jobs:
           REPO: ${{ github.repository }}
           REVIEW_MODEL: ${{ vars.BIN_REVIEW_MODEL }}
         run: |
+          if [ -z "$COPILOT_GITHUB_TOKEN" ]; then
+            echo "::error::Secret COPILOT_TOKEN_ZOPEN is not set or not available to this repository; cannot run the Copilot bin/ review."
+            exit 1
+          fi
           python3 tools/review_bin_changes.py \
             --repo "$REPO" \
             --pr "$PR_NUMBER" \
             --output /tmp/bin-review.md \
+            --comments-output /tmp/bin-review-comments.json \
             --github-output "$GITHUB_OUTPUT" \
             ${REVIEW_MODEL:+--model "$REVIEW_MODEL"}
 
-      - name: Post, update, or remove PR comment
+      - name: Post or replace PR review
         if: steps.review.outputs.has_bin_changes != ''
         uses: actions/github-script@v7
         env:
           PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr_number }}
           HAS_BIN_CHANGES: ${{ steps.review.outputs.has_bin_changes }}
           REPORT_READY: ${{ steps.review.outputs.report_ready }}
+          HEAD_SHA: ${{ steps.review.outputs.head_sha }}
         with:
           script: |
             const fs = require('fs');
             const marker = '<!-- bin-copilot-review -->';
             const { owner, repo } = context.repo;
             const issue_number = parseInt(process.env.PR_NUMBER, 10);
-            const comments = await github.paginate(github.rest.issues.listComments, {
-              owner,
-              repo,
-              issue_number,
-              per_page: 100,
-            });
-            const existing = comments.find(
-              (comment) => comment.user && comment.user.login === 'github-actions[bot]' && comment.body.includes(marker)
-            );
-            if (process.env.HAS_BIN_CHANGES !== 'true') {
-              if (existing) {
-                await github.rest.issues.deleteComment({ owner, repo, comment_id: existing.id });
+            const bot = (u) => u && u.login === 'github-actions[bot]';
+            const mine = (c) => bot(c.user) && c.body && c.body.includes(marker);
+
+            const runUrl = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`;
+            const MAX_LEN = 60000; // GitHub rejects review bodies over 65,536 chars
+            const cap = (text) => text.length <= MAX_LEN ? text :
+              text.substring(0, MAX_LEN - 500) + `\n\n... *(truncated, [view the workflow run](${runUrl}))*`;
+
+            // Remove only this workflow's earlier output (verified by author and marker),
+            // never the review identified by keepReviewId.
+            const cleanup = async (keepReviewId) => {
+              const oldComments = await github.paginate(github.rest.issues.listComments, {
+                owner, repo, issue_number, per_page: 100,
+              });
+              for (const c of oldComments.filter(mine)) {
+                await github.rest.issues.deleteComment({ owner, repo, comment_id: c.id });
               }
+              const oldInline = await github.paginate(github.rest.pulls.listReviewComments, {
+                owner, repo, pull_number: issue_number, per_page: 100,
+              });
+              for (const c of oldInline.filter((c) => mine(c) && c.pull_request_review_id !== keepReviewId)) {
+                await github.rest.pulls.deleteReviewComment({ owner, repo, comment_id: c.id });
+              }
+              const oldReviews = await github.paginate(github.rest.pulls.listReviews, {
+                owner, repo, pull_number: issue_number, per_page: 100,
+              });
+              for (const r of oldReviews.filter((r) => mine(r) && r.id !== keepReviewId)) {
+                if (r.body.includes('superseded')) continue;
+                try {
+                  await github.rest.pulls.updateReview({
+                    owner, repo, pull_number: issue_number, review_id: r.id,
+                    body: `${marker}\n_Copilot bin/ review superseded by a newer run._`,
+                  });
+                } catch (e) {
+                  core.warning(`Could not update old review ${r.id}: ${e.message}`);
+                }
+              }
+            };
+
+            if (process.env.HAS_BIN_CHANGES !== 'true') {
+              await cleanup(null);
               return;
             }
             if (process.env.REPORT_READY !== 'true') {
               return;
             }
-            let body = fs.readFileSync('/tmp/bin-review.md', 'utf8');
-            const MAX_LEN = 60000;
-            if (body.length > MAX_LEN) {
-              const runUrl = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`;
-              body = body.substring(0, MAX_LEN - 500) + `\n\n... *(truncated, [view the workflow run](${runUrl}))*`;
+            const body = fs.readFileSync('/tmp/bin-review.md', 'utf8');
+            const comments = JSON.parse(fs.readFileSync('/tmp/bin-review-comments.json', 'utf8'))
+              .map((c) => ({ ...c, body: `${c.body}\n${marker}` }));
+            const current = await github.rest.pulls.get({ owner, repo, pull_number: issue_number });
+            if (current.data.head.sha !== process.env.HEAD_SHA) {
+              core.warning('PR head moved since the diff was fetched; not posting a stale review.');
+              return;
             }
-            const fullBody = `${marker}\n${body}`;
-            if (existing) {
-              await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body: fullBody });
-            } else {
-              await github.rest.issues.createComment({ owner, repo, issue_number, body: fullBody });
+            const md = (v) => String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+              .replace(/@/g, '@\u200b').replace(/\|/g, '\\|').replace(/`/g, "'");
+            const review = { owner, repo, pull_number: issue_number, event: 'COMMENT', commit_id: process.env.HEAD_SHA };
+            let created;
+            try {
+              created = await github.rest.pulls.createReview({
+                ...review, body: cap(`${marker}\n${body}`), comments,
+              });
+            } catch (e) {
+              // Anchoring can still be rejected by the API; keep the findings in the body.
+              core.warning(`Inline review failed (${e.message}); posting findings in the review body.`);
+              const extra = comments.map((c) => `- \`${md(c.path)}:${c.line}\` — ${c.body.replace(marker, '').trim()}`).join('\n');
+              created = await github.rest.pulls.createReview({
+                ...review, body: cap(`${marker}\n${body}\n\n${extra}`),
+              });
             }
+            // Only after the replacement review exists is the previous output removed.
+            await cleanup(created.data.id);
