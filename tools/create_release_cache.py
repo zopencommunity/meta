@@ -8,7 +8,6 @@ in a separate file, and generates minified JSON cache files.
 """
 
 import sys
-import multiprocessing
 import concurrent.futures
 import os
 import re

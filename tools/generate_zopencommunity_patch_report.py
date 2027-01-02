@@ -15,7 +15,6 @@ import matplotlib.pyplot as plt
 import matplotlib.dates as mdates
 import calendar
 import traceback
-import time
 import concurrent.futures # For parallelism
 
 # --- Configuration ---
@@ -415,13 +414,11 @@ def get_patch_data_for_commit(repo_path, commit_hash, default_branch_to_restore)
             restore_cmd = ['git', 'checkout', '--force', '--quiet', default_branch_to_restore]
             subprocess.run(restore_cmd, cwd=repo_path, check=True, timeout=60,
                            stderr=subprocess.PIPE, stdout=subprocess.PIPE)
-            original_state_restored = True
         except Exception as e:
             try:
                 subprocess.run(['git', 'reset', '--hard', 'HEAD'], cwd=repo_path, check=False, timeout=30, stderr=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
                 subprocess.run(['git', 'clean', '-fd'], cwd=repo_path, check=False, timeout=30, stderr=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
                 subprocess.run(['git', 'checkout', '--force', '--quiet', default_branch_to_restore], cwd=repo_path, check=True, timeout=60, stderr=subprocess.PIPE, stdout=subprocess.PIPE)
-                original_state_restored = True
             except Exception:
                 print(f"FATAL ERROR [{repo_basename}]: Failed to restore branch {default_branch_to_restore} after checking out {commit_hash[:7]}. Err: {e}")
                 print("  Further analysis for this repository might be compromised.")
@@ -1121,7 +1118,6 @@ def main():
             for repo_data in repos_data_list:
                 current_loc_head = repo_data.get('current_loc', 0)
                 current_count_head = repo_data.get('current_patch_count', 0)
-                repo_name = repo_data.get('name', 'Unknown')
 
                 if 'monthly_data' in repo_data:
                      if repo_data['monthly_data'] is None: repo_data['monthly_data'] = {}
@@ -1231,4 +1227,4 @@ def main():
 if __name__ == "__main__":
     # Add basic check for conflicting arguments? Maybe not needed as --repos overrides.
     exit_code = main()
-    exit(exit_code)
+    raise SystemExit(exit_code)
