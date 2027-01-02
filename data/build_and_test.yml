@@ -4,6 +4,9 @@ permissions:
   contents: write
   statuses: write
   actions: read
+  # pull-requests: write lets the inherited BumpFix job label fix attempts
+  # and comment on failed bump PRs.
+  pull-requests: write
 
 on:
   issue_comment:
